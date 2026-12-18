@@ -133,7 +133,8 @@
         var codecs = attr(inf, 'CODECS'), range = attr(inf, 'VIDEO-RANGE'), video = codecs.split(',')[0];
         if (video && !decodes(video)) return { codecs: codecs, error: 'This release is ' + codecName(codecs) + ' video, which this ' + device() + ' can\'t play. ' + pickOther(codecs) };
         var out = { codecs: codecs, url: src };
-        if ((range === 'PQ' || range === 'HLG') && variant && !showsHdr()) {
+        // while AirPlaying (the next episode) the TV takes the master: airplayHdr
+        if ((range === 'PQ' || range === 'HLG') && variant && !showsHdr() && !wireless()) {
             var base = src.split('?')[0].replace(/[^/]*$/, '');
             out.url = base + variant;
             out.subs = subs.map(function (l, i) {
@@ -143,6 +144,33 @@
             console.log('Ruby compat', 'HDR video this browser can\'t show: the video playlist, subtitles as files', out.subs.length);
         }
         return out;
+    }
+
+    function wireless() {
+        var v = Lampa.PlayerVideo.video();
+        return !!(v && v.webkitCurrentPlaybackTargetIsWireless);
+    }
+
+    // An HDR film on a screen that can't show HDR plays as the video playlist alone (readMaster), its subtitles
+    // drawn by the page from .vtt files. AirPlayed, the TV fetched that playlist, which has no subtitles, and the
+    // page kept drawing them on the phone (the user, 2026-12-18, Harry Potter and the Half-Blood Prince 2160p
+    // from an iPhone, iOS 18.7: access log, video.m3u8 and osen.vtt only). While the video is on a TV it gets the
+    // master instead, on the same <video> (swap.js's way, which keeps the AirPlay route): the TV decodes HDR
+    // itself and shows the master's subtitle track, which player.js turns on in the profile's language as for
+    // any stream. Back on the phone, the video playlist again.
+    var hdr = null;   // { master, variant, subs, onTv } of the stream playing now, when readMaster chose the video playlist
+    function airplayHdr(e) {
+        var v = Lampa.PlayerVideo.video(), h = hdr;
+        if (!h || !v || e.target !== v || !Lampa.Player.opened()) return;
+        var tv = !!v.webkitCurrentPlaybackTargetIsWireless;
+        if (tv === h.onTv) return;
+        h.onTv = tv;
+        console.log('Ruby compat', 'AirPlay', tv ? 'on: the master, with its subtitles' : 'off: the video playlist');
+        if (window.rubyStartAt) rubyStartAt.next(v.currentTime);
+        v._rubySubsSeen = false;
+        Lampa.PlayerVideo.destroy(true, true);
+        Lampa.PlayerVideo.url(tv ? h.master : h.variant, true);
+        if (!tv && h.subs && h.subs.length) Lampa.Player.subtitles(h.subs);
     }
 
     function showsHdr() {
@@ -186,6 +214,7 @@
                 return started(src, c).then(function (go) {
                     if (!go) return;
                     if (c) { c.handed = true; c.idleSince = 0; }
+                    hdr = o.url && o.url !== src ? { master: src, variant: o.url, subs: o.subs, onTv: false } : null;
                     url.call(self, o.url || src);
                     if (o.subs && o.subs.length) Lampa.Player.subtitles(o.subs);
                 });
@@ -375,11 +404,13 @@
         clearInterval(t);
         wrapUrl();
         setInterval(reloadSubs, 30000);
+        document.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', airplayHdr, true);
         Lampa.Player.listener.follow('start', begin);
         Lampa.Player.listener.follow('destroy', stopWatching);
+        Lampa.Player.listener.follow('destroy', function () { hdr = null; });
         // a switch inside the player (swap.js): nothing to judge while the next release is readied, then its stream
         if (window.rubySwap) rubySwap.follow(function (e) {
-            if (e.type === 'swapping') stopWatching();
+            if (e.type === 'swapping') { stopWatching(); hdr = null; }
             else begin({ url: e.url });   // swapped, or failed: the old stream again
         });
         // a decoding error from the video itself: Lampa's "Failed to decode video", with the codec said, unless it
