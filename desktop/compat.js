@@ -133,7 +133,8 @@
         var codecs = attr(inf, 'CODECS'), range = attr(inf, 'VIDEO-RANGE'), video = codecs.split(',')[0];
         if (video && !decodes(video)) return { codecs: codecs, error: 'This release is ' + codecName(codecs) + ' video, which this ' + device() + ' can\'t play. ' + pickOther(codecs) };
         var out = { codecs: codecs, url: src };
-        if ((range === 'PQ' || range === 'HLG') && variant && !showsHdr() && !onTv) {
+        if (range === 'PQ' || range === 'HLG') tell('compat hdr onTv=' + onTv + ' video=' + wireless() + ' shows=' + showsHdr());
+        if ((range === 'PQ' || range === 'HLG') && variant && !showsHdr() && !onTv && !wireless()) {
             var base = src.split('?')[0].replace(/[^/]*$/, '');
             out.url = base + variant;
             out.subs = subs.map(function (l, i) {
@@ -154,7 +155,17 @@
     var onTv = false;
     document.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', function (e) {
         if (e.target && e.target.tagName === 'VIDEO') onTv = !!e.target.webkitCurrentPlaybackTargetIsWireless;
+        tell('compat route onTv=' + onTv);
     }, true);
+
+    function wireless() {
+        var v = Lampa.PlayerVideo.video();
+        return !!(v && v.webkitCurrentPlaybackTargetIsWireless);
+    }
+    // a line in the remux's log (airplay.js's channel): what decided an AirPlayed HDR start
+    function tell(text) {
+        try { navigator.sendBeacon(Lampa.Torserver.url() + '/gst/log', 'airplay ' + text + ' | ' + navigator.userAgent.slice(0, 60)); } catch (e) {}
+    }
 
     function showsHdr() {
         return !!(window.matchMedia && matchMedia('(video-dynamic-range: high)').matches);
