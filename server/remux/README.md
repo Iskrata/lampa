@@ -65,6 +65,23 @@ Node 18.15+ (no dependencies; `fs.statfs`), plus ffmpeg and ffprobe 8.x. Environ
 
 `node server.js`. On the home server it's a Windows service; see the ruby repo's `scripts/lampa-setup.ps1`.
 
+## Subtitles on the TV for an HDR film AirPlayed from a phone
+
+A phone whose screen doesn't show HDR plays an HDR film's video playlist alone (desktop/compat.js), which has no
+subtitles; the page draws them from `<track>.vtt`. AirPlayed, the TV fetched that playlist and showed none, while
+they stayed on the phone (the user, 2026-12-18, Harry Potter and the Half-Blood Prince 2160p, iPhone iOS 18.7 and a
+Samsung TV, AirPlay 2). The phone can't be handed a master instead: tested 2026-12-18 in the iOS 27 simulator
+(`(video-dynamic-range: high)` false, like the phone) with that film's own segments 211-213 (HEVC Main 10, PQ,
+3840x1600), every master failed and the video playlist alone played: marked PQ, with or without RESOLUTION, it
+loaded nothing (as the real phone did that evening, "buffered none"); without VIDEO-RANGE, with SDR, without CODECS,
+with a Main-profile CODECS, and with nothing but BANDWIDTH: "Media failed to decode". Two page-side tries that
+evening failed on the phone (switching to the master once on the TV looped; the master from the start loaded nothing).
+So the TV is answered differently: it asks for the same address itself (`User-Agent: AirPlay/...`), and for an HDR
+session's `video.m3u8` it gets a master (`tvMaster`) listing the subtitles with the one the page last loaded as a
+whole `.vtt` turned on (`DEFAULT=YES`; none when the page shows none), and `video.m3u8?media=1` as its variant.
+Checked in Node with a stand-in session: the TV gets that master, the phone, the `?media=1` request and an SDR film
+get the playlist as before. Not yet checked with the real TV.
+
 ## Restarts
 
 A deploy replaces this service while people watch, and nobody should notice. Since 2026-11-02 there are two

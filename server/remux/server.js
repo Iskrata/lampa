@@ -88,11 +88,13 @@ async function swarm(hash) {
 
 const LANG_NAMES = { en: 'English', bg: 'Bulgarian', ru: 'Russian' };
 
-function master(s) {
+// tv: the master for an AirPlay receiver asking for the video playlist (tvMaster): the same folder, the subtitle
+// the page shows turned on
+function master(s, tv) {
     // the title rides along in every path (<file>.<lang>.<kind><tmdb>/): a session made again from a segment
     // request (after a restart the player carries on without asking for the master) still knows the episode
     const src = s.source, m = s.m, tracks = s.tracks();
-    const base = `${m.index}.${m.lang}${src ? '.' + (src.kind === 'movie' ? 'm' : 't') + src.tmdb : ''}/`;
+    const base = tv ? '' : `${m.index}.${m.lang}${src ? '.' + (src.kind === 'movie' ? 'm' : 't') + src.tmdb : ''}/`;
     const lines = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS'];
     // the menu shows NAME, which must be unique; the player picks by LANGUAGE (desktop/player.js)
     const names = new Set();
@@ -102,12 +104,24 @@ function master(s) {
         names.add(name);
         const first = tracks.findIndex(x => x.lang === t.lang) === k;
         lines.push(`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="${name}",LANGUAGE="${t.lang}",` +
-            `DEFAULT=${m.subsOn && k === 0 && t.lang === 'en' ? 'YES' : 'NO'},AUTOSELECT=${first ? 'YES' : 'NO'},FORCED=NO,URI="${base}${t.id}.m3u8"`);
+            `DEFAULT=${(tv ? t.id === tv.sub : m.subsOn && k === 0 && t.lang === 'en') ? 'YES' : 'NO'},AUTOSELECT=${first ? 'YES' : 'NO'},FORCED=NO,URI="${base}${t.id}.m3u8"`);
     });
     lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${m.bandwidth},CODECS="${m.codecs}"` +
         (m.resolution ? `,RESOLUTION=${m.resolution}` : '') + `,VIDEO-RANGE=${m.videoRange}` + (tracks.length ? ',SUBTITLES="subs"' : ''));
-    lines.push(`${base}video.m3u8`);
+    lines.push(`${base}video.m3u8${tv ? '?media=1' : ''}`);
     return lines.join('\n') + '\n';
+}
+
+// An HDR film AirPlayed from a phone whose screen doesn't show HDR: the phone plays the video playlist alone
+// (desktop/compat.js), which has no subtitles, and draws them itself from <track>.vtt, so they stayed on the phone
+// (the user, 2026-12-18, Harry Potter and the Half-Blood Prince 2160p, iPhone iOS 18.7, a Samsung TV). The phone
+// can't be given a master instead: with this video every master failed on it, also one with nothing but BANDWIDTH
+// (iOS 27 simulator, the film's own segments, 2026-12-18: "loads nothing" marked PQ, "Media failed to decode"
+// otherwise; the video playlist alone played). The TV fetches the stream itself from the same address, as
+// "AirPlay/...": it gets a master for that playlist, with the subtitle the page last loaded turned on.
+function tvMaster(req, s, url) {
+    return /^AirPlay\//.test(req.headers['user-agent'] || '') && /^(PQ|HLG)$/.test(s.m.videoRange) && !url.searchParams.has('media') &&
+        s.tracks().length ? master(s, { sub: s.pageSub || '' }) : null;
 }
 
 function playlist(s, item, map) {
@@ -266,7 +280,11 @@ async function handle(req, res) {
         await describe(s, hash, t[2], t[1] === 'm' ? 'movie' : 'tv');
     }
     let m;
-    if (b === 'video.m3u8') return send(res, 200, playlist(s, i => `seg${i}.m4s`, 'init.mp4'), TYPES.m3u8);
+    if (b === 'video.m3u8') {
+        const tv = tvMaster(req, s, url);
+        if (tv) console.log(`${hash.slice(0, 8)}:${s.m.index} AirPlay: a master for the TV, subtitles ${s.pageSub || 'off'}`);
+        return send(res, 200, tv || playlist(s, i => `seg${i}.m4s`, 'init.mp4'), TYPES.m3u8);
+    }
     if (b === 'init.mp4') return sendFile(res, await fed(hash, s.init(), res), req.headers.range);
     if ((m = /^seg(\d+)\.m4s$/.exec(b))) {
         const t0 = Date.now(), file = await fed(hash, s.segment(+m[1]), res, () => s.reading(+m[1])), bd = s.m.bounds;
@@ -277,7 +295,10 @@ async function handle(req, res) {
         return;
     }
     if ((m = /^(sub\d+|os[a-z]{2}|mt[a-z]{2})\.m3u8$/.exec(b)) && await s.hasTrack(m[1])) return send(res, 200, playlist(s, i => `${m[1]}-${i}.vtt`), TYPES.m3u8);
-    if ((m = /^(sub\d+|os[a-z]{2}|mt[a-z]{2})\.vtt$/.exec(b)) && await s.hasTrack(m[1])) return send(res, 200, await s.subtitleFile(m[1]), TYPES.vtt);
+    if ((m = /^(sub\d+|os[a-z]{2}|mt[a-z]{2})\.vtt$/.exec(b)) && await s.hasTrack(m[1])) {
+        s.pageSub = m[1];   // the one the page shows (tvMaster)
+        return send(res, 200, await s.subtitleFile(m[1]), TYPES.vtt);
+    }
     if ((m = /^(sub\d+|os[a-z]{2}|mt[a-z]{2})-(\d+)\.vtt$/.exec(b)) && await s.hasTrack(m[1])) return send(res, 200, await s.subtitle(m[1], +m[2]), TYPES.vtt);
     return send(res, 404, 'not found');
 }
