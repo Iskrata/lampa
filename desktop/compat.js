@@ -133,7 +133,7 @@
         var codecs = attr(inf, 'CODECS'), range = attr(inf, 'VIDEO-RANGE'), video = codecs.split(',')[0];
         if (video && !decodes(video)) return { codecs: codecs, error: 'This release is ' + codecName(codecs) + ' video, which this ' + device() + ' can\'t play. ' + pickOther(codecs) };
         var out = { codecs: codecs, url: src };
-        if ((range === 'PQ' || range === 'HLG') && variant && !showsHdr()) {
+        if ((range === 'PQ' || range === 'HLG') && variant && !showsHdr() && !onTv) {
             var base = src.split('?')[0].replace(/[^/]*$/, '');
             out.url = base + variant;
             out.subs = subs.map(function (l, i) {
@@ -144,6 +144,17 @@
         }
         return out;
     }
+
+    // An HDR film AirPlayed from a screen without HDR: the TV gets the master, whose subtitle track it shows, instead
+    // of the video playlist alone, whose subtitles the page draws on the phone (the user, 2026-12-18, Harry Potter
+    // and the Half-Blood Prince 2160p from an iPhone, iOS 18.7: access log, the TV fetched video.m3u8, the phone
+    // osen.vtt). AirPlay stays on between starts (every start that evening went to the TV 0.1-0.3 s after it
+    // opened), so the route the last video was on decides. Switching the stream once the video was on the TV
+    // (c224188) dropped the route, switched back, and looped: reverted.
+    var onTv = false;
+    document.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', function (e) {
+        if (e.target && e.target.tagName === 'VIDEO') onTv = !!e.target.webkitCurrentPlaybackTargetIsWireless;
+    }, true);
 
     function showsHdr() {
         return !!(window.matchMedia && matchMedia('(video-dynamic-range: high)').matches);
