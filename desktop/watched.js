@@ -1,5 +1,5 @@
-// A title goes into Lampa's history (Favorite 'history') only once it has really been watched: 10 minutes,
-// or half of anything shorter than 20 (desktop/README.md "Watched"). Lampa adds it the moment a file is
+// A title goes into Lampa's history (Favorite 'history') only once it has really been watched: 1 minute (10
+// until 2026-12-18), or half of anything shorter than 2 (desktop/README.md "Watched"). Lampa adds it the moment a file is
 // clicked, before anything plays (app.min.js, Torrent: Favorite.add('history', movie, 100)), and the history
 // seeds Lampa's "Recommended" row (TMDB recommendations of every history title) and Picked for you
 // (personal.js). On 2026-10-19, 13 seconds of a Spider-Man film opened on the wrong profile made all of
@@ -8,7 +8,7 @@
 // (Android.openTorrent) plays outside the page, where nothing can be measured: unchanged there.
 // Runs where play.js does.
 (function () {
-    var MIN_S = 600;
+    var MIN_S = 60;
     var pending = null, played = 0, last = -1, add;
 
     function inHistory(card) {

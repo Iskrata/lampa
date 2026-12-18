@@ -3,7 +3,7 @@
 // a series, the episode ("S2 E5"). A click plays it from there (play.js). On TV Shows / Movies / Animation it
 // shows that page's kind. Lampa's own row (content_rows_continue_watch) put only series on Home, films in a
 // "Watched" row on the Movies page and anime on Animation, in history order, without bars (simplicity review
-// 2026-10-20). Built from Lampa's history (a title enters it after 10 minutes, watched.js) and the progress
+// 2026-10-20). Built from Lampa's history (a title enters it after 1 minute, watched.js) and the progress
 // it saves (resume.js). Active only where desktop.js is, with "Pick torrents for me" on.
 (function () {
     var MAX = 20, WARM = 3;

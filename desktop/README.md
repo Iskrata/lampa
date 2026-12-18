@@ -35,7 +35,7 @@ see "Touch devices and phones".
 | `mylist.js` | `rubyMyList`: + My List on posters, the billboard and title pages |
 | `pick.js` | `rubyPick`: from search results, the English releases that will stream, best per resolution |
 | `resume.js` | `rubyResume`: where you are in a series; "Continue S2 E5" on its Play button and status line |
-| `watched.js` | a title joins the watch history only after 10 minutes of watching ("Watched" below) |
+| `watched.js` | a title joins the watch history only after 1 minute of watching ("Watched" below) |
 | `play.js` | Play without a torrent list or a question: picks the release for this screen and connection, and the file; episodes play on click |
 | `startat.js` | Continue's stream starts at the saved time: no segment 0 first ("Starting where you left off") |
 | `download.js` | `rubyDownload`: Download on title pages, a film or episode made into an MP4 to keep, for watching offline |
@@ -467,7 +467,7 @@ review a film watched a minute before wasn't on Home at all. It is turned off on
 setting in `Lampa.Storage.get`: its own switch can't be stored, because `Storage.get(key, 'true')` reads a
 stored `false` as missing and returns the default.
 
-What counts: a title in the history (it gets there after 10 minutes, `watched.js`) with progress under 90 %
+What counts: a title in the history (it gets there after 1 minute, `watched.js`) with progress under 90 %
 (`rubyResume.film`), or a series with an episode under way or a next one after a finished episode
 (`rubyResume.where`, Lampa's progress only, not Trakt's). Order: Lampa's `updated` stamp on the progress.
 Lampa's own "Episode 2" badge and history mark are hidden on these cards; the bar and the episode are drawn
@@ -1178,8 +1178,8 @@ decides.
 
 ## Watched
 
-`watched.js`: a title joins Lampa's watch history (`Favorite` `history`) only after 10 minutes of real
-watching, or half of anything under 20 minutes. Lampa adds it the moment a file is clicked, before
+`watched.js`: a title joins Lampa's watch history (`Favorite` `history`) only after 1 minute of real
+watching (10 until 2026-12-18, below), or half of anything under 2 minutes. Lampa adds it the moment a file is clicked, before
 anything plays (`Favorite.add('history', movie, 100)` in its torrent list), and that history feeds Lampa's
 "Recommended" row (TMDB recommendations of every history title) and Picked for you. On 2026-10-19, 13
 seconds of a Spider-Man film opened on the wrong profile made a whole profile's recommendations Marvel.
@@ -1188,6 +1188,10 @@ count), and closing the player before the mark leaves the title out. A title alr
 moves to the front as before. On Android's own player (outside the page) nothing changes. Checked
 2026-10-20 in tools/dev-server.js with simulated playback: 13 s left out, a seek to 50 min then 10 min
 of playing added at 600 s, a 3-minute clip added at 90 s.
+**1 minute since 2026-12-18** (the user: "if more than a minute, in Continue watching"): Harry Potter and the
+Half-Blood Prince, watched in sittings of a few minutes each (the last from 5:36 to 8:58, AirPlayed), never
+reached 10 minutes in one sitting, so it never joined the history and never showed in Continue watching. A
+minute still leaves out a 13-second wrong start like the Spider-Man one.
 
 ## Picked for you
 
