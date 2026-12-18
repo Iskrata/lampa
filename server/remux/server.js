@@ -217,8 +217,11 @@ async function handle(req, res) {
     }
     if (hash === 'remove') {
         const h = url.searchParams.get('hash') || '';
-        for (const p of forHash(h)) p.then(s => s.close(), () => {});
-        for (const k of [...sessions.keys()]) if (k.startsWith(h + ':')) sessions.delete(k);
+        // ffmpeg stops, the segments stay: a reopen (the next start, a switch back to this release) plays the ones
+        // made and warmed instead of making them again; the idle sweep below forgets them after IDLE_DROP_MS.
+        // Closing here deleted the folder, so every reopen remade them (2026-12-18, Harry Potter 2160p: segments
+        // 127-141 made again at 19:27:23 and 19:29:07 after each close)
+        for (const p of forHash(h)) p.then(s => s.stop(), () => {});
         // a download still reading it keeps it (Lampa drops the torrent when its file list or player closes)
         if (!downloads.reading(h)) await torrserver('/torrents', { action: 'drop', hash: h });
         return send(res, 200, 'ok');
