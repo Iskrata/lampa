@@ -1128,14 +1128,6 @@ decides.
   dev server (Chromium, two 6 s clips as a playlist, `webkitCurrentPlaybackTargetIsWireless` set on the video):
   at the end and on the panel's Next episode the same element went on to episode 2 and played; without it, a
   new element as before. Not checked with a real Apple TV (that Safari keeps the route when `src` changes).
-- **Subtitles on the TV for HDR films** (the user, 2026-12-18: Harry Potter and the Half-Blood Prince 2160p
-  AirPlayed from an iPhone, iOS 18.7, showed its subtitles on the phone). On a screen without HDR the page plays
-  an HDR film as the video playlist alone and draws the subtitles itself from `.vtt` files ("Starting" above);
-  the TV fetched that playlist, which has no subtitles (access log: `video.m3u8` and `osen.vtt` only). compat.js
-  now gives the TV the master on the same `<video>` when the route goes wireless (swap.js's way: `destroy(true,
-  true)` + `url(master, true)`, from the same time), so the TV decodes the HDR and shows the master's subtitle
-  track, which player.js turns on as for any stream; back on the phone, the video playlist and the `.vtt` files
-  again. A next episode started while AirPlaying gets the master at once. Not yet checked with the real TV.
 - **Drops from the TV** (the user, 2026-10-25: "it disconnects sometimes, it needs to be open… when I pause
   the TV stops"). The TV is a Samsung "65\" QLED" (AirPlay 2, `User-Agent: AirPlay/2.0 … MFi_AirPlay_Device`),
   which fetches the stream itself. In ruby's `access-public.log` of 2026-10-24/25 (Caddy, read 2026-10-26) the
