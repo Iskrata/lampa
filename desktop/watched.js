@@ -32,7 +32,11 @@
             var step = last < 0 ? 0 : e.current - last;
             last = e.current;
             if (step > 0 && step < 3) played += step;   // playing, not a seek
-            if (played < Math.min(MIN_S, e.duration > 0 ? e.duration / 2 : MIN_S)) return;
+            // or playing past the film's first minute: a resume counts too, though each start counts from 0 (Harry
+            // Potter, 2026-12-18, at 9 min after several short starts with stalls, never 60 s in one, wasn't listed).
+            // A wrong start from the beginning (the Spider-Man one, 13 s) still isn't
+            var past = step > 0 && step < 3 && e.current >= MIN_S;
+            if (!past && played < Math.min(MIN_S, e.duration > 0 ? e.duration / 2 : MIN_S)) return;
             var p = pending;
             pending = null;
             add.call(Lampa.Favorite, 'history', p.card, p.limit);

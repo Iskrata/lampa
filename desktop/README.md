@@ -1184,6 +1184,9 @@ of playing added at 600 s, a 3-minute clip added at 90 s.
 Half-Blood Prince, watched in sittings of a few minutes each (the last from 5:36 to 8:58, AirPlayed), never
 reached 10 minutes in one sitting, so it never joined the history and never showed in Continue watching. A
 minute still leaves out a 13-second wrong start like the Spider-Man one.
+Still missing the same evening: each start counts from 0 and only smooth playing counts, and its starts (several,
+with stalls) never reached a minute each. Now playing on past the film's first minute counts too (a resume at
+9 min is in at its first tick); a seek alone doesn't (the tick after a seek is over 3 s).
 
 ## Picked for you
 
