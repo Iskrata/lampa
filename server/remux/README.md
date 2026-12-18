@@ -82,6 +82,18 @@ whole `.vtt` turned on (`DEFAULT=YES`; none when the page shows none), and `vide
 Checked in Node with a stand-in session: the TV gets that master, the phone, the `?media=1` request and an SDR film
 get the playlist as before. Not yet checked with the real TV.
 
+## An AirPlay TV at home: the home address
+
+The TV fetches the stream itself from the address the phone plays, the public one: out through the Cloudflare
+tunnel and back in. On 2026-12-18 a Samsung TV got 8.5 Mbit/s that way (Harry Potter 2160p REMUX: 587 MB in 554 s,
+behind the ~10 Mbit/s the film needs, so it kept stalling), while a Mac at home measured 160 Mbit/s on the same path
+(a segment not yet fetched, `cf-cache-status: DYNAMIC`) and 240 Mbit/s from `http://192.168.0.173/ts/`. A playlist
+asked for by `AirPlay/...` from the home's own public IP (Cloudflare's `Cf-Connecting-Ip`, equal to this server's,
+learned from `cloudflare.com/cdn-cgi/trace` every 10 min) is answered with a 302 to the same path at `lanBase`
+(`REMUX_LAN_BASE`, or as the Windows service the first 192.168/10 address with Caddy's `/ts`); its segments follow
+from there (relative URLs). Checked locally: that request redirects; another IP, a browser, a segment don't.
+Not yet checked: that the TV follows it and plays faster.
+
 ## Restarts
 
 A deploy replaces this service while people watch, and nobody should notice. Since 2026-11-02 there are two

@@ -34,6 +34,7 @@
 //                                                  -> a file made into an MP4 to keep (download.js)
 'use strict';
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const media = require('./media');
@@ -200,10 +201,36 @@ async function fed(hash, p, res, reading) {
     try { return await p; } finally { end(); }
 }
 
+// An AirPlay TV at home fetched the stream through the public address: out to Cloudflare and back, and it got
+// 8.5 Mbit/s there (2026-12-18, Harry Potter 2160p REMUX on a Samsung TV: 587 MB in 554 s, behind the ~10 Mbit/s the
+// film needs, so it kept stalling), while a Mac at home got 160 Mbit/s on the same path and 240 Mbit/s from the
+// home address. A TV asking for a playlist from the home's own public IP (Cloudflare's Cf-Connecting-Ip, the same
+// as this server's) is sent to the home address; its segments then come from there (relative URLs).
+let homeIp = '';
+function learnHomeIp() {
+    if (!cfg.lanBase) return;
+    https.get('https://www.cloudflare.com/cdn-cgi/trace', r => {
+        let t = '';
+        r.on('data', d => { t += d; });
+        r.on('end', () => { const m = /^ip=(.+)$/m.exec(t); if (m) homeIp = m[1].trim(); });
+    }).on('error', () => {});
+}
+learnHomeIp();
+setInterval(learnHomeIp, 10 * 60e3).unref();
+function lanRedirect(req, url) {
+    if (!cfg.lanBase || !homeIp || !/\.m3u8$/.test(url.pathname) || !/^AirPlay\//.test(req.headers['user-agent'] || '')) return null;
+    if ((req.headers['cf-connecting-ip'] || '') !== homeIp) return null;
+    const to = cfg.lanBase + url.pathname.replace(/^.*?\/gst\//, '/gst/') + url.search;
+    console.log(`AirPlay at home: ${url.pathname.split('/').slice(-2).join('/')} from the home address`);
+    return to;
+}
+
 async function handle(req, res) {
     const url = new URL(req.url, 'http://x');
     const parts = url.pathname.replace(/^.*?\/gst\//, '').split('/').map(decodeURIComponent);
     const [hash, a, b] = parts;
+    const lan = lanRedirect(req, url);
+    if (lan) { res.writeHead(302, { Location: lan, 'Cache-Control': 'no-store' }); return res.end(); }
 
     // ffmpeg's and ffprobe's own reads of a torrent file (source.js), never from outside (Caddy adds the header)
     if (hash === 'src' && /^[0-9a-f]{40}$/i.test(a || '') && /^\d+$/.test(b || '') && !req.headers['x-forwarded-for'])

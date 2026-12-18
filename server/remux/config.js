@@ -3,6 +3,15 @@
 const os = require('os');
 const path = require('path');
 
+function lanBase() {
+    const e = process.env.REMUX_LAN_BASE;
+    if (e) return e === 'off' ? '' : e.replace(/\/$/, '');
+    if (!process.env.REMUX_SLOT) return '';
+    for (const list of Object.values(os.networkInterfaces()))
+        for (const a of list || []) if (a.family === 'IPv4' && !a.internal && /^(192\.168|10)\./.test(a.address)) return `http://${a.address}/ts`;
+    return '';
+}
+
 module.exports = {
     port: parseInt(process.env.REMUX_PORT || '8092', 10),
     host: process.env.REMUX_HOST || '127.0.0.1',
@@ -11,6 +20,9 @@ module.exports = {
     slot: process.env.REMUX_SLOT || '',
     activeFile: process.env.REMUX_ACTIVE || '',
     peerPort: parseInt(process.env.REMUX_PEER_PORT || '0', 10),
+    // this server's address on the home network, where an AirPlay TV at home is sent (server.js lanRedirect): set,
+    // or as the Windows service (a slot) the first private IPv4 with Caddy's /ts prefix; 'off' for none
+    lanBase: lanBase(),
     torrserver: (process.env.TORRSERVER || 'http://127.0.0.1:8090').replace(/\/$/, ''),
     ffmpeg: process.env.FFMPEG || 'ffmpeg',
     ffprobe: process.env.FFPROBE || 'ffprobe',
