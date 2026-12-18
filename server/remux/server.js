@@ -104,7 +104,10 @@ function master(s, tv) {
         names.add(name);
         const first = tracks.findIndex(x => x.lang === t.lang) === k;
         lines.push(`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="${name}",LANGUAGE="${t.lang}",` +
-            `DEFAULT=${(tv ? t.id === tv.sub : m.subsOn && k === 0 && t.lang === 'en') ? 'YES' : 'NO'},AUTOSELECT=${first ? 'YES' : 'NO'},FORCED=NO,URI="${base}${t.id}.m3u8"`);
+            `DEFAULT=${(tv ? t.id === tv.sub : m.subsOn && k === 0 && t.lang === 'en') ? 'YES' : 'NO'},AUTOSELECT=${first || (tv && t.id === tv.sub) ? 'YES' : 'NO'},` +
+            // the TV loads a track only when the phone selects it, and the phone has none to select (tvMaster): it shows a
+            // forced one by itself (2026-12-18: DEFAULT=YES alone, the TV never asked for osen.m3u8)
+            `FORCED=${tv && t.id === tv.sub ? 'YES' : 'NO'},URI="${base}${t.id}.m3u8"`);
     });
     lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${m.bandwidth},CODECS="${m.codecs}"` +
         (m.resolution ? `,RESOLUTION=${m.resolution}` : '') + `,VIDEO-RANGE=${m.videoRange}` + (tracks.length ? ',SUBTITLES="subs"' : ''));
