@@ -134,7 +134,7 @@
         if (video && !decodes(video)) return { codecs: codecs, error: 'This release is ' + codecName(codecs) + ' video, which this ' + device() + ' can\'t play. ' + pickOther(codecs) };
         var out = { codecs: codecs, url: src };
         if (range === 'PQ' || range === 'HLG') tell('compat hdr onTv=' + onTv + ' video=' + wireless() + ' shows=' + showsHdr());
-        if ((range === 'PQ' || range === 'HLG') && variant && !showsHdr() && !onTv && !wireless()) {
+        if ((range === 'PQ' || range === 'HLG') && variant && !showsHdr()) {
             var base = src.split('?')[0].replace(/[^/]*$/, '');
             out.url = base + variant;
             out.subs = subs.map(function (l, i) {
@@ -146,12 +146,12 @@
         return out;
     }
 
-    // An HDR film AirPlayed from a screen without HDR: the TV gets the master, whose subtitle track it shows, instead
-    // of the video playlist alone, whose subtitles the page draws on the phone (the user, 2026-12-18, Harry Potter
-    // and the Half-Blood Prince 2160p from an iPhone, iOS 18.7: access log, the TV fetched video.m3u8, the phone
-    // osen.vtt). AirPlay stays on between starts (every start that evening went to the TV 0.1-0.3 s after it
-    // opened), so the route the last video was on decides. Switching the stream once the video was on the TV
-    // (c224188) dropped the route, switched back, and looped: reverted.
+    // An HDR film AirPlayed from a screen without HDR keeps its subtitles on the phone: the TV fetches the video
+    // playlist alone (no subtitles), the page draws them from .vtt files (the user, 2026-12-18, Harry Potter 2160p
+    // from an iPhone, iOS 18.7). Two tries that evening failed and were taken out: switching to the master once
+    // the video was on the TV (c224188) dropped the route, switched back and looped; giving the master from the
+    // start while the TV was connected (c43827e) loaded nothing on the phone ("not playing yet after 10s, buffered
+    // none", the master's only variant PQ), so AirPlay never took over. The lines below log the route and choice.
     var onTv = false;
     document.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', function (e) {
         if (e.target && e.target.tagName === 'VIDEO') onTv = !!e.target.webkitCurrentPlaybackTargetIsWireless;
