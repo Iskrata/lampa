@@ -442,7 +442,7 @@
         var btn = panel.querySelector('.player-panel__airplay'), pip = panel.querySelector('.player-panel__pip');
         if (!btn && pip) {
             btn = document.createElement('div');
-            btn.className = 'player-panel__airplay button selector hide';
+            btn.className = 'player-panel__airplay button selector';
             btn.innerHTML = rubyIcons.svg('airplay') + '<div class="tooltip">AirPlay</div>';
             pip.parentNode.insertBefore(btn, pip);
             onPress(btn, function () {
@@ -450,23 +450,13 @@
                 if (v && v.webkitShowPlaybackTargetPicker) v.webkitShowPlaybackTargetPicker();
             });
         }
-        if (btn) btn.classList.toggle('hide', !airplayScreens);
     }
 
-    // AirPlay screens around, as Safari last said for the player's video. Caught on document (capture), not on
-    // the element: 'ready' comes before compat.js has read the remux master and given the player its stream, so
-    // the element there was the last start's or none, and the button never showed (2026-11-13, Mac Safari 27:
-    // the remux log has "available" for the playing video, the button stayed hidden).
-    var airplayScreens = false;
+    // The button shows wherever the browser has AirPlay's picker, not only once Safari says a screen is around:
+    // that event didn't come for the Ruby Mac app's 4K start of Harry Potter (2026-12-18 21:37, no "available" in
+    // the remux log), and the button stayed hidden next to a TV. The picker lists what there is.
     function watchAirplay() {
         if (!window.WebKitPlaybackTargetAvailabilityEvent) return;
-        document.addEventListener('webkitplaybacktargetavailabilitychanged', function (e) {
-            var v = e.target;
-            if (!v || v.tagName !== 'VIDEO' || v !== Lampa.PlayerVideo.video()) return;
-            airplayScreens = e.availability === 'available';
-            var btn = document.querySelector('.player-panel__airplay');
-            if (btn) btn.classList.toggle('hide', !airplayScreens);
-        }, true);
         document.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', function (e) {
             if (e.target && e.target === Lampa.PlayerVideo.video()) tvOffer(e.target);
         }, true);

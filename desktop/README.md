@@ -1106,7 +1106,8 @@ decides.
     the same episode again after leaving stayed in Lampa's player.
   Not checked on a real iPhone, where iOS may want a tap closer to the call.
 - **AirPlay.** In Safari, when an AirPlay screen is around (`webkitplaybacktargetavailabilitychanged`), a
-  button next to picture-in-picture opens the picker. That event is caught on `document` (capture): the
+  button next to picture-in-picture opens the picker. Since 2026-12-18 the button shows wherever the picker exists (`WebKitPlaybackTargetAvailabilityEvent`):
+  the Ruby Mac app's 4K start of Harry Potter got no "available" at all (remux log) and had no button next to the TV. That event is caught on `document` (capture): the
   player's `<video>` is made in `PlayerVideo.url()`, which compat.js calls only after reading the remux
   master, so at the player's `ready` the element was the last start's and the button never showed (found
   2026-11-13 on a Mac, Safari 27.0.1: the remux log has "available" for the playing video, no button; a
