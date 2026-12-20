@@ -464,16 +464,20 @@
         }, 500);
     }
 
-    // the next tap or key plays a video Safari refused. After Lampa's own handling of it, which may play it already
-    // (its playpause does nothing while the player is loading)
+    // The next tap or key plays a video Safari refused. After Lampa's own handling of it, which may play it already (its
+    // playpause does nothing while the player is loading). A tap on the video itself isn't passed on: Lampa answers it
+    // 300 ms later with play/pause, which paused it again (seen in Chromium, 2026-12-20). Not on touchend: the click
+    // that follows would do the same.
     function playOnTap(v) {
-        var off = function () { ['click', 'touchend', 'keydown'].forEach(function (n) { document.removeEventListener(n, tap, true); }); };
+        var off = function () { ['click', 'keydown'].forEach(function (n) { document.removeEventListener(n, tap, true); }); };
         var tap = function (e) {
             if (e.type === 'keydown' && [13, 32, 415, 10252].indexOf(e.keyCode) < 0) return;
             off();
-            setTimeout(function () { if (Lampa.Player.opened() && Lampa.PlayerVideo.video() === v && v.paused) Lampa.PlayerVideo.play(); }, 0);
+            if (!Lampa.Player.opened() || Lampa.PlayerVideo.video() !== v) return;
+            if (e.type === 'click' && $(e.target).closest('.player-video').length) e.stopPropagation();
+            setTimeout(function () { if (Lampa.Player.opened() && v.paused) Lampa.PlayerVideo.play(); }, 0);
         };
-        ['click', 'touchend', 'keydown'].forEach(function (n) { document.addEventListener(n, tap, true); });
+        ['click', 'keydown'].forEach(function (n) { document.addEventListener(n, tap, true); });
         v.addEventListener('playing', off, { once: true });
     }
 

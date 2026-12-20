@@ -28,7 +28,7 @@ transcoding", storage key `torrserver_gts`), so Lampa itself is unchanged. Serve
 | `GET /gst/<hash>/<file>.<lang>/<track>.m3u8`, `<track>-<n>.vtt` | subtitles: `sub<k>` the file's own (k: its place among them, English first), `os<lang>` from OpenSubtitles, `mt<lang>` translated from the English |
 | `GET /gst/<hash>/heartbeat` | TorrServer's stats for the player's info panel (`{Torrent, Readers, Pieces}`) |
 | `GET /gst/pick?tmdb=<id>&kind=movie\|tv[&season=&episode=][&lang=ja]` | the releases to play, ranked: `{ audio, choices: [{ res, label, releases }], found, took }` ("Picking a release" below) |
-| `POST /gst/pick/failed?hash=&tmdb=&kind=&why=[&title=]` | a player gave up on a release (no peers, too slow, no video): not offered for 6 h (no video: never) (by hash; by `title` where a listing's hash isn't known) |
+| `POST /gst/pick/failed?hash=&tmdb=&kind=&why=[&title=]` | a player gave up on a release (no peers, too slow, no video): not offered for 6 h, too slow again and again for longer (no video: never) (by hash; by `title` where a listing's hash isn't known) |
 | `GET /gst/link?u=<Jackett .torrent link without its key>` | that link fetched from Jackett with the key, for TorrServer |
 | `GET /gst/jackett/api/v2.0/indexers/<x>/results?...` | Lampa's own Jackett search, with the key added here and removed from the answer (every download link becomes a `/gst/link` one); other Jackett paths 404 |
 | `GET /gst/remove?hash=<hash>` | stop ffmpeg, and drop the torrent from TorrServer (kept while a download reads it). Since 2026-12-18 the session and its segments stay (a reopen plays what was made and warmed; they had been deleted, so Harry Potter 2160p remade segments 127-141 after each close that evening), until 2 h unused. Before: the session's folder went 3 s later, unless a new session took it over (a player reopened within those 3 s: 2026-11-04 21:00, S3E4 on an iPhone reopened 2 s after a close and every seg8 got 500 ENOENT). A request that got the session before the close (a master still probing) starts no ffmpeg run and gets "closed" (the dev server on 2026-11-05: a master that ended 20 s after its close wrote into the deleted folder). Checked in Node with a stand-in media object |
@@ -64,6 +64,12 @@ Node 18.15+ (no dependencies; `fs.statfs`), plus ffmpeg and ffprobe 8.x. Environ
 | `REMUX_DEBUG` | set it to log every fragment's time and segment |
 
 `node server.js`. On the home server it's a Windows service; see the ruby repo's `scripts/lampa-setup.ps1`.
+
+**A file error doesn't stop the service** (since 2026-12-20). An error thrown in a timer or one of ffmpeg's pipes has no
+request to catch it, and both crashes until then were that (`ENOENT`, 2026-10-22 and 2026-11-24). The places known are
+guarded (`session.js` `onInit`, the run's end, `readCues`), and `uncaughtException` logs the rest (`uncaught: …`) and
+goes on after `ENOENT`, `EPERM`, `EBUSY` or `EACCES` from a system call. After anything else it exits and Windows starts
+it again. Checked by deleting a session's folder while it was used: the next request was answered.
 
 ## Subtitles on the TV for an HDR film AirPlayed from a phone
 
@@ -285,6 +291,10 @@ next gap (`fill`), so a seek back doesn't read it all again. Segments go 2 h aft
 subtitles stay 30 segments ahead at most: they cost money. Checked 2026-12-20 with this service on a stand-in
 TorrServer and two 15-min episodes: 33 segments made while another player waited, then all 150 and the next
 episode's 150; a hole of 10 filled by reading 18 % of the file; its folder deleted: the next request still answered.
+
+A session without requests stops after 60 s, so this does too once nobody watches: the next episode's session is renewed by
+each segment the player takes of the one before. A warm-up (below) still makes 60 s of video and nothing more (checked the
+same day: 10 segments, none added in the next 6 s, no next episode; a plain one answered 429 while two ran, `now=1` ran).
 
 ## Opening a file again (`source.js`)
 
@@ -553,7 +563,7 @@ browser no longer needs Jackett's key. `GET /gst/pick?tmdb=&kind=[&season=&episo
      path. A played release comes first in its resolution for that title.
    - **Failed:** `swarm.js` saw it dead, or a player switched away from it and said so
      (`/gst/pick/failed`: no peers within 45 s, too slow, no video in it). It isn't offered again, for any
-     title, for a while (`FAIL_KEEP_MS`): too slow and no peers 6 h, dead 1 day, no video never, any other
+     title, for a while (`FAIL_KEEP_MS`): no peers 6 h, too slow 6 h to 7 days ("Slow" below), dead 1 day, no video never, any other
      reason 1 day. A torrent that sends nothing does so whatever it was opened for, but only at that time:
      seeders come and go, and this server's download is shared. Until 2026-10-27 every failure was for good
      (the user's call that day to make them expire). A later "played" (picked by hand

@@ -341,6 +341,10 @@ opened (its start and index kept on disk) and its first 60 s made from where it 
 - **Back on a title page from the player**, as when opening it (Lampa fires no new `complite` there): what Play
   would start now, from the place just saved.
 
+A warm-up the server refuses (429: two run already) is asked again every 15 s, up to 8 times (since 2026-12-20; before, it
+counted as done for 30 min). The player's own start (compat.js, `now=1`) is never refused: on 2026-12-20 21:05-21:10 it was,
+while warm-ups for later ran.
+
 It warms from where Lampa will resume: the saved time (`at=`, resume.js `time`), not the percent. 30 % of Breaking
 Bad S2E8 was 850 s while Lampa resumed at 845 s, a segment earlier than the warmed ones.
 
@@ -416,7 +420,11 @@ later `play()`; Player → Seeking now jumps without pausing.
   limit, counted by the clock, had run out in the sleep: the video sat paused with its data for 2 min. Now the limit
   counts time awake, the play is tried once without data and once with it, and if Safari refuses both, "Press play to
   start" shows and the next tap or key plays (`playOnTap`; the server's log says `start refused`). Checked in Node with a
-  fake clock; that the Mac slept is inferred from no request for ten minutes. Not checked in Safari.
+  fake clock, and in Chromium (dev server, `play()` rejecting until the message, real clicks and keys): the play button, a
+  click on the video, Space and Enter each played it, a second click paused it, and closing the player without a tap left
+  nothing behind. The first version failed the click on the video: Lampa's own play/pause for it comes 300 ms later and
+  paused it again, so that click isn't passed on. That the Mac slept is inferred from no request for ten minutes. Not
+  checked in Safari.
 
 Settings → Interface → "Pick torrents for me" turns all of this off.
 
@@ -562,7 +570,7 @@ for it on 2026-10-20, after Spider-Man No Way Home wouldn't load on a phone: the
   `Lampa.Torrent.start`) is watched. When it fails, it switches to the next of the same resolution, else of the
   next smaller one (since 2026-11-28), in Play's ranking (the server's, or this browser's: `rubyPlay.ranked`), or, for a release picked from the
   list, the ranking of that search (`rubyPick.ranked`). A switch for no peers or too slow is reported to
-  the server (`POST /gst/pick/failed`), which never offers that release again; a dead one it saw itself. That skips what was tried, by name and by hash
+  the server (`POST /gst/pick/failed`), which then keeps that release back for 6 h, longer each time it was too slow (server/remux/README.md, "Slow"); a dead one it saw itself. That skips what was tried, by name and by hash
   (one torrent is listed under several names), and anything this device can't decode (compat.js). It
   says so ("This release stopped sending: switching to Blu-ray · H.264 · 220 seeders") and goes on at the
   same moment. Its timecode is set by hand, whatever Settings → Player → timecode says. At most 3 switches.
@@ -808,6 +816,12 @@ page is hidden (a capture listener on `window`, so it runs before profiles.js se
 time hasn't moved since this page's last one is dropped: Lampa re-stamps a paused player's place every 2 min,
 which is how the stale tab above came to look newest. The profile service (server/sync/ops.js) also keeps a
 stamped field (`updated`) when a page sends an older one.
+
+## Files Lampa asks for on its own
+
+`plugins_black_list.json` (`[]`) and `plugins/modification.js` (a comment) exist only because Lampa asks its host for them at
+every load, two 404s each time (2026-12-20). `personal.lampa` is asked for too and stays a 404 on purpose: when it
+answers, `Personal.confirm()` is true, which changes Lampa's ads check and its `whoi` call (app.min.js).
 
 ## Changes to Lampa itself (`app.min.js`)
 
@@ -1374,6 +1388,8 @@ every frame interval and every main-thread freeze recorded). Results:
   switched off).
 - **The automation session itself slowed down over many runs,** so before/after comparisons were made in
   a fresh session.
+
+The loading card asks for the percentage every 2 s (`progress.js` `POLL_MS`; every second until 2026-12-20).
 
 ## Settings and the top bar
 
