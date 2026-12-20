@@ -305,7 +305,8 @@ episode.
    - **Quality while watching:** the player's Quality button (`player.js`) lists the resolutions found and, for
      anime, the audio; a choice closes the player and plays that release, where it was: Lampa keeps a film's
      place under its original title and an episode's under its numbers (`Torserver.parse` `hash_string`), not
-     per release, and goes back to it on its own (`player_timecode` "Proceed").
+     per release, and goes back to it on its own (`player_timecode` "Proceed"). A series stays on the episode in
+     the player (`playingEpisode`; until 2026-12-20 it asked "where you are" and went from S4E10 to S4E9).
    Checked 2026-10-20 in the dev server with stubbed search results (ruby unreachable that day): Retina
    (3456 px), 50 Mbit/s → 4K; a 1920 px screen → 1080p; 10 Mbit/s → 720p; only other titles' releases → the
    message; Quality → 1080p closed the player and started the 1080p release. Not checked: that it resumes at

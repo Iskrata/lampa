@@ -283,15 +283,22 @@
         if (!current || !Lampa.Player.opened()) return null;
         return { list: current.list.map(function (c) { return { res: c.res, label: c.label, on: c.res === current.res }; }), audio: current.audio };
     }
+    // the episode in the player, which may be a later one than first played (its playlist). Null for a film, or when the
+    // file says none: start() then asks resume.js, as a change of quality always did until 2026-12-20, when it
+    // left Desperate Housewives S4E10 for S4E9 (the furthest with a saved percent)
+    function playingEpisode(movie) {
+        var d = Lampa.Player.playdata() || {};
+        return d.season && d.episode && d.card && d.card.id === movie.id ? { season: +d.season, episode: +d.episode } : null;
+    }
     function switchTo(opt) {
         if (!current) return;
         if (opt.tv) try { localStorage.setItem(TV4K, '1'); } catch (e) {}
         var movie = current.movie;
         if (opt.audio) Lampa.Storage.set(ANIME_AUDIO, opt.audio);
         prefer = opt.res ? { res: opt.res } : null;
+        var target = playingEpisode(movie);
         Lampa.Player.close();
-        // a series starts the episode it's on (resume.js), which may be a later one than first played
-        setTimeout(function () { start(movie); }, 300);
+        setTimeout(function () { start(movie, target); }, 300);
     }
     // what upgrade.js could move up to while this plays: the releases of resolutions above the one playing, up to
     // what this screen and connection take (autoPick), best first, then those that failed lately (the server hands
