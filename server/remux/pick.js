@@ -24,6 +24,12 @@ vm.runInNewContext(fs.readFileSync(RULES, 'utf8'), box, { filename: RULES });
 const rules = box.window.rubyPick;
 
 const TMDB_KEEP_MS = 6 * 3600e3, SEARCH_KEEP_MS = 10 * 60000, SEARCH_MS = 30000, PER_RES = 10;
+// Each indexer is searched on its own: a search takes the answers that came within INDEXER_WAIT_MS and leaves a slow
+// indexer running (at most INDEXER_MS) for the next ask. Jackett's "all" answers only once its slowest indexer has:
+// on 2026-12-20 LimeTorrents took 26.2 and 35.1 s and the other six 0-4.4 s, so Play's pick gave up after 30 s, the
+// browser searched again itself, and Desperate Housewives S4E10 started about a minute after the press. Searches took
+// up to 5.7 s in all on the good days before (2026-12-15 to 18, Jackett's log).
+const INDEXER_WAIT_MS = 6000, INDEXER_MS = 60000;
 // link-only releases' hashes: Jackett answers in 0.2-0.8 s each (85 at once for Matchbox, 2026-10-20); the
 // pick waits at most HASH_WAIT_MS for them, the rest are cached for the next pick
 const HASH_WAIT_MS = 2500, HASH_AT_ONCE = 16, HASH_KEEP = 20000;
@@ -85,20 +91,56 @@ function jackettKey() {
     try { return JSON.parse(fs.readFileSync(cfg.jackettConfig, 'utf8').replace(/^﻿/, '')).APIKey || ''; } catch (e) { return ''; }
 }
 
+// Jackett's configured indexers (["all"], its combined search, when it can't list them)
+const lists = new Map();
+function indexers(key) {
+    return cached(lists, 'configured', SEARCH_KEEP_MS, async () => {
+        const r = await fetch(`${cfg.jackett}/api/v2.0/indexers/all/results/torznab/api?apikey=${encodeURIComponent(key)}&t=indexers&configured=true`,
+            { signal: AbortSignal.timeout(5000) });
+        const ids = [...(await r.text()).matchAll(/<indexer\s[^>]*?\bid="([^"]+)"/g)].map(m => m[1]);
+        if (!ids.length) throw new Error(`Jackett listed no indexers (${r.status})`);
+        return ids;
+    }).catch(e => { console.error('indexers:', e.message); return ['all']; });
+}
+
+// One search over every indexer (INDEXER_WAIT_MS above) -> { results, late: [indexers not heard from yet],
+// rest(): Promise of the results with those too }. Waits on while nothing at all was found. An indexer that fails
+// only leaves its own results out; all of them failing is an error. The results are shared: copy before changing.
+const searches = new Map();
+async function jackettSearch(query, cat) {
+    const key = jackettKey();
+    if (!key) throw Object.assign(new Error('no Jackett key (JACKETT_KEY or JACKETT_CONFIG)'), { status: 503 });
+    const ids = await indexers(key), answers = new Map(), errors = [];
+    let until = 0;
+    const asks = ids.map(id => {
+        const k = [id, query, cat].join('|');
+        const p = cached(searches, k, SEARCH_KEEP_MS, async () => {
+            const t0 = Date.now();
+            const j = await json(`${cfg.jackett}/api/v2.0/indexers/${encodeURIComponent(id)}/results?apikey=${encodeURIComponent(key)}` +
+                `&Query=${encodeURIComponent(query)}${cat ? '&Category[]=' + encodeURIComponent(cat) : ''}`, INDEXER_MS);
+            const took = Date.now() - t0, list = j.Results || [];
+            if (took > INDEXER_WAIT_MS) console.log(`indexer ${id}: ${list.length} results for "${query}" in ${(took / 1000).toFixed(1)} s`);
+            return list;
+        });
+        until = Math.max(until, searches.get(k).at + INDEXER_WAIT_MS);
+        return p.then(r => { answers.set(id, r); return r.length; },
+            e => { answers.set(id, []); errors.push(e); console.error(`indexer ${id}: ${e.message}`); return 0; });
+    });
+    const all = Promise.all(asks), results = () => ids.flatMap(id => answers.get(id) || []);
+    let timer;
+    await Promise.race([all, new Promise(go => { timer = setTimeout(go, Math.max(0, until - Date.now())); })]);
+    clearTimeout(timer);
+    if (!results().length) await Promise.race([all, new Promise(go => asks.forEach(p => p.then(n => { if (n) go(); })))]);
+    if (errors.length === ids.length) throw Object.assign(new Error(`Jackett: ${errors[0].message}`), { status: 502 });
+    return { results: results(), late: ids.filter(id => !answers.has(id)), rest: () => all.then(results) };
+}
+
 // Lampa's own search (app.min.js jackett(), parse_lang "df"): the original title, films or TV, plus anime
 const ANIME_LANGUAGES = ['ja', 'zh'];
-const searches = new Map();
 function search(movie, kind) {
     const query = movie.original_title || movie.original_name || movie.title || movie.name || '';
     const anime = ANIME_LANGUAGES.includes(movie.original_language) && (movie.genres || []).some(g => g.id === 16);
-    const cat = (kind === 'tv' && movie.number_of_seasons > 0 ? '5000' : '2000') + (anime ? ',5070' : '');
-    const key = jackettKey();
-    if (!key) return Promise.reject(Object.assign(new Error('no Jackett key (JACKETT_KEY or JACKETT_CONFIG)'), { status: 503 }));
-    return cached(searches, query + '|' + cat, SEARCH_KEEP_MS, async () => {
-        const j = await json(`${cfg.jackett}/api/v2.0/indexers/all/results?apikey=${encodeURIComponent(key)}` +
-            `&Query=${encodeURIComponent(query)}&Category[]=${cat}`, SEARCH_MS);
-        return j.Results || [];
-    });
+    return jackettSearch(query, (kind === 'tv' && movie.number_of_seasons > 0 ? '5000' : '2000') + (anime ? ',5070' : ''));
 }
 
 // a Jackett download link fetched with the key: the .torrent file, or (LimeTorrents, TorrentGalaxyClone) a
@@ -201,8 +243,17 @@ async function pick(q) {
         console.log(`pick movie ${tmdb}: not out at home until ${later}`);
         return { audio: null, choices: [], found: 0, notOut: later, took: Date.now() - t0 };
     }
+    const s = await search(movie, kind), from = list => choose(list, { t0, kind, tmdb, target, movie, lang: q.get('lang') });
+    if (s.late.length) console.log(`pick ${kind} ${tmdb}: without ${s.late.join(', ')} (no answer yet)`);
+    const p = await from(s.results);
+    // nothing to play in the answers so far: the late indexers may have it
+    return p.choices.length || !s.late.length ? p : from(await s.rest());
+}
+
+// the pick from these search results
+async function choose(results, { t0, kind, tmdb, target, movie, lang }) {
     // copies: alive() writes the real seeders into them, and the search stays cached for the next ask
-    const found = (await search(movie, kind)).map(r => Object.assign({}, r));
+    const found = results.map(r => Object.assign({}, r));
     const searched = Date.now(), links = await resolveLinks(found, movie, target), hashed = Date.now();
     const known = rules.twins(found);
     const alive = rules.alive(found, await swarms.report(known.hashes), known), scraped = Date.now();
@@ -212,7 +263,7 @@ async function pick(q) {
     const wrong = r => id(r) ? mem.wrong.has(id(r)) : mem.wrongNames.has(rules.key(r.Title));
     const failed = r => id(r) ? mem.failed.has(id(r)) : mem.failedNames.has(rules.key(r.Title));
     const usable = alive.filter(r => !wrong(r) && !failed(r));
-    const audio = rules.anime(movie) ? (q.get('lang') === 'ja' ? 'ja' : 'en') : null;
+    const audio = rules.anime(movie) ? (lang === 'ja' ? 'ja' : 'en') : null;
     let best = rules.best(usable, movie, target, audio);
     // every release left failed once: those again rather than nothing. A release called too slow or dead
     // was so at that moment; Desperate Housewives S2's two 1080p packs had played for the title before one
@@ -283,6 +334,7 @@ async function link(u, res) {
 // Lampa's own Jackett search (its parser, the manual torrent list) comes here instead of to Jackett (Caddy routes
 // /jackett/api/ here): the key is added here and taken out of the answer, where every download link carries
 // it, so browsers never hold it (asked for 2026-10-20: it was in every browser's settings and in search URLs).
+// "all" is the pick's own search (jackettSearch), so a browser falling back after a failed pick shares its answers.
 // The answer is kept SEARCH_KEEP_MS per query, also when the browser stopped waiting: Lampa gives a search 15 s
 // (its parse_timeout) and this Jackett takes 20-30 s, so "Desperate Housewives" came back empty four times in a
 // row on an iPhone (2026-11-09 21:03-21:05 UTC, 499 after 15.0 s each); now the second try gets the first's answer.
@@ -294,15 +346,19 @@ async function lampaSearch(path, query, res) {
     q.delete('apikey');
     q.sort();
     const asked = path + '?' + q;
+    const clean = j => {
+        if (Array.isArray(j.Results)) j.Results = j.Results.map(x => x.Link ? Object.assign({}, x, { Link: keyless(x.Link) }) : x);
+        return JSON.stringify(j).split(key).join('hidden');
+    };
     let a;
     try {
-        a = await cached(lampaSearches, asked, SEARCH_KEEP_MS, async () => {
+        if (path.includes('/indexers/all/')) a = clean({ Results: (await jackettSearch(q.get('Query') || '', q.getAll('Category[]').join(','))).results });
+        else a = await cached(lampaSearches, asked, SEARCH_KEEP_MS, async () => {
             q.set('apikey', key);
             const r = await fetch(`${cfg.jackett}${path}?${q}`, { signal: AbortSignal.timeout(SEARCH_MS * 2) });
             const j = JSON.parse(await r.text());
             if (!r.ok) throw new Error(`Jackett answered ${r.status}`);
-            if (Array.isArray(j.Results)) for (const x of j.Results) if (x.Link) x.Link = keyless(x.Link);
-            return JSON.stringify(j).split(key).join('hidden');
+            return clean(j);
         });
     } catch (e) { res.writeHead(502); return res.end(); }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });

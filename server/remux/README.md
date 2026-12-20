@@ -504,6 +504,17 @@ browser no longer needs Jackett's key. `GET /gst/pick?tmdb=&kind=[&season=&episo
    title, `Category[]` 2000 (films) or 5000 (TV), plus 5070 for anime. Jackett ignores the other parameters
    Lampa sends (`title`, `year`, `genres`), so the results are the same. Cached 10 minutes, so the player's
    Quality menu and the next episode don't search again.
+   **Each indexer is asked on its own** (since 2026-12-20, `jackettSearch`), and the pick takes what came within 6 s
+   (`INDEXER_WAIT_MS`). A slower indexer runs on, at most 60 s, and is in the next pick; the log says
+   `without limetorrents (no answer yet)`, then `indexer limetorrents: 38 results … in 26.2 s`. The pick waits longer
+   only when the answers so far have nothing to play. An indexer that fails leaves out just its own results.
+   Jackett's combined `all` search answers once its slowest indexer has: on 2026-12-20 LimeTorrents alone took 26.2
+   and 35.1 s on the home server and the other six 0-4.4 s, so Desperate Housewives S4E10's pick gave up at its 30 s
+   limit, the browser's own search took 26.6 s more, and the episode started about a minute after Play. Searches had
+   taken up to 5.7 s on 2026-12-15 to 18 and 10-39 s on many since that evening (Jackett's log). Checked the same
+   day with a stub Jackett whose third indexer took 35 s: the old code failed after 30.0 s, the new one picked in
+   7.0 s (1 s of it trackers), had the third's release once it answered, and waited for it (36 s) when only it had one.
+   Lampa's own search (`/gst/jackett/…/all/…`) goes through the same function and shares the answers.
 3. **The swarm** (`swarm.js`): the trackers' real seeder counts, and releases seen dead left out. That needs
    each release's info-hash. LimeTorrents and TorrentGalaxyClone give only a `.torrent` link, so `pick.js`
    fetches each such link from Jackett once (16 at a time) and keeps its hash (in memory, the last 20,000
