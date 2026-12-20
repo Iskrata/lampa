@@ -103,21 +103,23 @@ function deadList() {
     return Object.keys(dead).filter(isDead).map(h => ({ hash: h, title: dead[h].title, size: dead[h].size }));
 }
 
-// requests waiting on a torrent: hash -> { waits, since, idleAt, bytes, grewAt }. waits: a request's "is the
+// requests waiting on a torrent: hash -> { waits, since, idleAt, bytes, grewAt, gaveUpAt }. waits: a request's "is the
 // torrent asked for data now?" each (a run held back asks it for nothing, session.js reading())
 const watched = new Map();
-// call when a request starts waiting on the torrent's data; returns the function to call when it's done
+// call when a request starts waiting on the torrent's data; returns the function to call when it's done: 'served', or
+// 'gaveup' when the player hung up on a segment before it came (gaveUpAt, until a segment is served): an AirPlay TV
+// asks four times, 5 s each, then for nothing more, so nobody waited and nothing looked slow (README "Dead swarms")
 function waiting(hash, reading) {
     const now = Date.now();
     let w = watched.get(hash);
-    if (!w) watched.set(hash, w = { waits: new Set(), since: now, idleAt: 0, bytes: -1, grewAt: now });
+    if (!w) watched.set(hash, w = { waits: new Set(), since: now, idleAt: 0, bytes: -1, grewAt: now, gaveUpAt: 0 });
     // a player retrying (hls.js gives up on a segment and asks again) keeps the wait going
     // (TorrServer's byte count starts again at 0 when a torrent closed for being idle is added again)
     if (!w.waits.size && w.idleAt && now - w.idleAt > GAP_MS) { w.since = now; w.grewAt = now; w.bytes = -1; }
     const me = reading || (() => true);
     w.waits.add(me);
     let ended = false;
-    return () => { if (ended) return; ended = true; w.waits.delete(me); if (!w.waits.size) w.idleAt = Date.now(); };
+    return how => { if (ended) return; ended = true; if (how) w.gaveUpAt = how === 'gaveup' ? Date.now() : 0; w.waits.delete(me); if (!w.waits.size) w.idleAt = Date.now(); };
 }
 
 // ffmpeg made something from the torrent: its data is coming. TorrServer's count doesn't say so for a file it
@@ -151,13 +153,15 @@ async function sample() {
 }
 setInterval(() => { sample().catch(e => console.error('swarm:', e.message)); }, SAMPLE_MS).unref();
 
-// what the heartbeat adds: { dead, stalled, waiting } (stalled: ms the torrent has sent nothing while a request
+// what the heartbeat adds: { dead, stalled, waiting, gaveUp } (gaveUp: ms since the player gave up on a segment,
+// null when none or one was served since; stalled: ms the torrent has sent nothing while a request
 // waits; waiting: requests waiting on the torrent now). A player that asks for nothing isn't held up by the
 // torrent, however slowly it downloads: TorrServer only downloads what's read (an iPhone that refused to load
 // the video got Desperate Housewives' S1 pack called "too slow" on 2026-10-20, desktop/swarm.js)
 function state(hash) {
     const w = watched.get(hash), now = Date.now();
-    return { dead: isDead(hash), stalled: w && w.waits.size ? Math.min(now - w.since, now - w.grewAt) : 0, waiting: w ? w.waits.size : 0 };
+    return { dead: isDead(hash), stalled: w && w.waits.size ? Math.min(now - w.since, now - w.grewAt) : 0, waiting: w ? w.waits.size : 0,
+        gaveUp: w && w.gaveUpAt ? now - w.gaveUpAt : null };
 }
 
 // GET /gst/swarm?hash=<h>,<h>...: { seeders: { hash: n | null }, dead: [{ hash, title, size }] } (also /gst/pick's)

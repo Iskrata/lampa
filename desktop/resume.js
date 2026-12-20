@@ -46,6 +46,16 @@
         return r ? r * 60 : 0;
     }
 
+    // a place saved without the video's length (AirPlay, startat.js keepLength) has a time and 0 % or 1 %: its percent
+    // from the runtime, under FINISHED since nobody knows where it ends
+    function known(v, secs) {
+        if (!v || v.duration > 0 && isFinite(v.duration)) return v;
+        v.duration = 0;
+        if (v.time > 10 && !(v.percent > 1))
+            v.percent = secs ? Math.max(1, Math.min(FINISHED - 1, Math.round(v.time / secs * 100))) : 1;
+        return v;
+    }
+
     // -> { state: 'new'|'continue'|'next'|'done', season, episode (what to play), percent, left (s),
     //      last: {season, episode} (last watched), count (aired episodes), from: 'lampa'|'trakt'|null }
     function where(card, done) {
@@ -61,7 +71,7 @@
             // old episode) never takes you back (2026-10-25: a stale tab re-saved S1E17 and Play left S2E8 for it;
             // until then the newest `updated` stamp won). The newest stamp still orders "Continue watching".
             eps.forEach(function (ep, i) {
-                var v = views[i] = Lampa.Timeline.view(hash(card.original_name ? card : d, ep.season, ep.episode));
+                var v = views[i] = known(Lampa.Timeline.view(hash(card.original_name ? card : d, ep.season, ep.episode)), runtime(d));
                 if (v.percent > 0) { at = i; latest = Math.max(latest, v.updated || 0); }
             });
             if (at < 0) return fromTrakt(d, eps, first, out);
@@ -145,7 +155,7 @@
 
     // a film's place: Lampa keeps it under the original title (app.min.js Torserver.parse hash_string)
     function film(card) {
-        var v = Lampa.Timeline.view(Lampa.Utils.hash(card.original_title || card.title || ''));
+        var v = known(Lampa.Timeline.view(Lampa.Utils.hash(card.original_title || card.title || '')), (card.runtime || 0) * 60);
         if (!v || !v.percent || v.percent >= FINISHED) return { state: 'start' };
         return { state: 'continue', percent: v.percent, time: v.time || 0, left: Math.max(0, (v.duration || (card.runtime || 0) * 60) - (v.time || 0)), updated: v.updated || 0 };
     }

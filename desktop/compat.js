@@ -295,7 +295,7 @@
         // part. The torrent then reads nothing because nobody asks, which said "the torrent is barely
         // downloading (13 peers, 0.0 Mbit/s)" (iOS 27 simulator on a 2.5 Mbit/s link to a 3.0 Mbit/s 1080p,
         // 2026-11-18)
-        if (!opening && (played || loading) && h && h.Swarm && h.Swarm.waiting === 0) return 'link';
+        if (!opening && (played || loading) && h && h.Swarm && !rubySwarm.held(h, current ? current.at : 0)) return 'link';
         if (h && !+t.active_peers) return 'nopeers';
         if (h && (t.download_speed || 0) * 8 / 1e6 < 0.5) return 'barely';
         if (!h && /\/gst\//.test(current && current.url || '')) return 'noanswer';
@@ -344,7 +344,7 @@
         watch = setInterval(function () {
             var v = Lampa.PlayerVideo.video();
             if (!v || current !== c) return;
-            var moving = v.currentTime !== c.lastTime && !v.paused && v.readyState >= 3;
+            var moving = rubySwarm.moving(v, c);
             if (moving && v.currentTime > 0.2) c.played = true;
             c.lastTime = v.currentTime;
             if (moving || v.paused && (c.played || v.readyState >= 3)) c.stuckSince = Date.now();

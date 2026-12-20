@@ -465,7 +465,7 @@ What Lampa's lists show and what the player switches on (desktop/README.md, "Dea
   seen dead: then it isn't. On 2026-10-27 `23609c03` (Desperate Housewives S2 720p PROTON) was called dead at
   07:32:59 and played 120 s ten seconds later, `167a5870` (the S01-08 720p pack) the same at 13:20, and both
   stayed hidden as dead, so S2E12 had nothing to offer. A test copy on the home server with the real memory
-  offered both for S2E12 again. The heartbeat adds `Swarm: { dead, stalled, waiting }` (`waiting`: requests held for the torrent now; desktop/swarm.js calls a release too slow only while one is, since a player that asks for nothing makes any torrent look slow).
+  offered both for S2E12 again. The heartbeat adds `Swarm: { dead, stalled, waiting, gaveUp }` (`gaveUp`: ms since the player hung up on a segment it was never sent, null once one is served: an AirPlay TV asks four times, 5 s each, then stops, 2026-12-20; `waiting`: requests held for the torrent now; desktop/swarm.js calls a release too slow only while one is, since a player that asks for nothing makes any torrent look slow).
   - The count compared is "changed", not "grew": a torrent closed for being idle and added again starts
     at 0. The first version compared "grew". It called WiKi dead while it downloaded 2.6 → 11.7 MB, because
     its count from an earlier try was higher.

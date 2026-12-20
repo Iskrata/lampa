@@ -252,6 +252,28 @@
         }, POLL_MS);
     }
 
+    // a request of this player waits on the torrent, or it gave up on a segment since `since` and was sent none after:
+    // an AirPlay TV asks for a segment four times, 5 s each, then for nothing more. Desperate Housewives S4E9 and E10
+    // sat frozen on one (2026-12-20) with three 720p releases found: nothing waited, so nothing was "too slow"
+    // (a remux older than Swarm.waiting: taken as waiting)
+    function held(h, since) {
+        var s = h && h.Swarm;
+        return !s || s.waiting == null || s.waiting > 0 || (s.gaveUp != null && s.gaveUp < Date.now() - since);
+    }
+
+    // is the picture moving? On AirPlay the phone's clock runs on past what the TV has (1271.7 s with video up to
+    // 1258.7, 2026-12-20) and after ~20 s falls back to its end: neither is playing. c.edge: that end
+    function moving(v, c) {
+        if (v.currentTime === c.lastTime || v.paused || v.readyState < 3) return false;
+        if (!v.webkitCurrentPlaybackTargetIsWireless) return true;
+        var b = v.buffered, t = v.currentTime, end = 0;
+        for (var i = 0; i < b.length; i++) if (b.start(i) <= t) end = Math.max(end, b.end(i));
+        if (end && t > end + 1) { c.edge = end; return false; }
+        if (c.edge && Math.abs(t - c.edge) < 1.5) return false;
+        c.edge = 0;
+        return true;
+    }
+
     // While the player is open: the remux's heartbeat says when the torrent is dead; a video that waits for the
     // torrent (the remux holds one of its requests: Swarm.waiting) while it downloads slower than the release's
     // bitrate is too slow. A video that waits while the torrent keeps up is this device's own connection, and
@@ -265,7 +287,7 @@
         var m = /\/gst\/([0-9a-f]{40})\//i.exec(data && data.url || '');
         if (!current || !m) return;
         current.hash = m[1].toLowerCase();
-        var c = current, played = false, lastTime = -1, stuckSince = Date.now(), slowSince = stuckSince, seekTo = c.at;
+        var c = current, played = false, begun = Date.now(), stuckSince = begun, slowSince = begun, seekTo = c.at, clock = { lastTime: -1, edge: 0 };
         // a switch goes on where the last release stopped, whatever Settings → Player → timecode says
         if (seekTo && data.timeline) data.timeline.continued = true;
         var need = rubyPick.bitrate(c.release, c.movie || {}, c.target) || 0;
@@ -273,24 +295,23 @@
             var v = Lampa.PlayerVideo.video();
             if (!v) return;
             if (seekTo && v.duration > 0) { Lampa.PlayerVideo.to(seekTo); seekTo = c.at = 0; }
-            var moving = v.currentTime !== lastTime && !v.paused && v.readyState >= 3;
-            if (moving && v.currentTime > 0.2) played = true;
-            lastTime = v.currentTime;
-            if (moving || (played && v.paused)) stuckSince = Date.now();
-            if (moving || (played && v.paused) || !v.currentSrc) slowSince = Date.now();
+            var plays = moving(v, clock);
+            if (plays && v.currentTime > 0.2) played = true;
+            clock.lastTime = v.currentTime;
+            if (plays || (played && v.paused)) stuckSince = Date.now();
+            if (plays || (played && v.paused) || !v.currentSrc) slowSince = Date.now();
             ask(c.hash + '/heartbeat').then(function (h) {
                 if (!h || current !== c || !watch) return;
                 var stuck = Date.now() - stuckSince, slow = Date.now() - slowSince, mbps = (h.Torrent && h.Torrent.download_speed || 0) * 8 / 1e6;
-                // (a remux older than Swarm.waiting: as before)
-                var held = !h.Swarm || h.Swarm.waiting == null || h.Swarm.waiting > 0;
+                var waits = held(h, begun);
                 if (h.Swarm && h.Swarm.dead && stuck > POLL_MS) return switchRelease('dead');
                 // falling behind: the next release is readied now, so the switch (if it comes) needn't open it cold
-                if (slow > (played ? EARLY_MS : EARLY_START_MS) && held && need && mbps < need && !c.readied && !c.exhausted && Lampa.Player.opened()) {
+                if (slow > (played ? EARLY_MS : EARLY_START_MS) && waits && need && mbps < need && !c.readied && !c.exhausted && Lampa.Player.opened()) {
                     c.readied = true;
                     var n = nextRelease('slow');
                     if (n) rubySwap.ready(n, SWAP_SECS);
                 }
-                if (slow > (played ? SLOW_STUCK_MS : START_STUCK_MS) && held && need && mbps < need && !c.exhausted) return switchRelease('slow');
+                if (slow > (played ? SLOW_STUCK_MS : START_STUCK_MS) && waits && need && mbps < need && !c.exhausted) return switchRelease('slow');
             });
         }, POLL_MS);
         console.log('Ruby swarm', 'watching', c.hash, need ? need.toFixed(1) + ' Mbit/s needed' : '');
@@ -308,7 +329,8 @@
         switchRelease(why);
         return true;
     }
-    window.rubySwarm = { unopened: unopened };
+    // held(heartbeat, since), moving(video, { lastTime, edge }): compat.js asks the same questions
+    window.rubySwarm = { unopened: unopened, held: held, moving: moving };
 
     function init() {
         wrapParser();

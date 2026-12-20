@@ -607,6 +607,15 @@ for it on 2026-10-20, after Spider-Man No Way Home wouldn't load on a phone: the
     was switched 3 s into playing. The bitrate needed is per episode (`rubyPick.bitrate` with Play's
     `rubyPlay.target()`): before 2026-10-20 a series started by Play went in without its episode, and a pack
     was worked out as a film (Friends S01-S10, 182 GB over 110 min: "220.6 Mbit/s needed" instead of 2.2).
+  - **A TV that stopped asking** (2026-12-20, Desperate Housewives S4E9 and E10 from an iPhone to a Samsung TV): the
+    only 1080p (363e31e3) had 4 peers at 0.2-0.5 MB/s. The TV asked for the next segment four times, 5 s each
+    (Caddy: `499` at 21:04:08, :13, :18, :23), then for nothing more, so `Swarm.waiting` was 0 and "too slow" never
+    came, with three 720p releases found (0b667957 gave 5.2 MB/s). The heartbeat's `Swarm.gaveUp` (a segment the
+    player hung up on, none served since) now counts as waiting (`rubySwarm.held`, also compat.js's). And the
+    phone's clock ran on to 1271.7 s with video up to 1258.7, then fell back: on AirPlay a clock past the buffer,
+    or back at its end, isn't playing (`rubySwarm.moving`). Checked by replaying that trace in Node with a fake clock:
+    the old code never switched, the new one readied the 720p and switched; none for healthy playing, a pause, a
+    device that asked for nothing, or a fast torrent. Not checked: the switch on a real AirPlay TV.
   - **Not opened:** the server couldn't open the file because the torrent sent too little: its probe's 90 s ran
     out (the master's 500 says "the torrent sent too little"), or compat.js read the master for 75 s while the
     heartbeat says a request still waits on the torrent (`Swarm.waiting`). compat.js asks swarm.js
@@ -719,6 +728,10 @@ per profile by `profiles.js`). The hash is Lampa's own `Utils.hash(season + epis
   never takes Play back (until 2026-10-25 the newest `updated` stamp won: a Windows tab left paused on S1E17
   since 22 Oct woke, re-saved its old place stamped newest, and Play on Choko boko's S2 E8 played S1 E17).
   The newest stamp still orders "Continue watching".
+- **A place without a length:** on AirPlay the video's length can turn Infinity, and Lampa saved S4E10 as 31:04,
+  0 %, no length (2026-12-20), which read as never watched: Play went back to S4E9. startat.js (`keepLength`) keeps
+  the last length the video had, and `known()` here reads such a place as begun (its percent from the runtime).
+  Checked in the dev server with that saved entry and with Infinity sent mid-play.
 - **What plays:**
   - under 90 %: that episode, "Continue S2 E5"; Lampa's player resumes it too, and only below 90 %;
   - 90 % or more: the next aired one, "Play S2 E6";

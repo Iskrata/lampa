@@ -14,6 +14,7 @@
     var SAVE_MS = 15000;
     var playing = null;   // the player's data (Lampa's own object: its timeline is what Lampa updates)
     var saved = {};       // hash -> the time this page last saved for it
+    var length = 0;       // the playing video's length when it last had one (keepLength)
     var at = 0;       // where the stream being opened starts, 0 for the start
     var native = 0;   // the same, until a native HLS video has been given it
 
@@ -72,6 +73,25 @@
         t.handler(t.percent, t.time, t.duration);
     }
 
+    // On AirPlay the video's length can turn Infinity: Lampa then works out 0 % and saves no length (JSON null).
+    // Desperate Housewives S4E10 was saved as 31:04, 0 % on 2026-12-20, "never watched", and Play went back to S4E9.
+    // Every save goes through the timeline's handler (Lampa's and save() below): it gets the last length known.
+    function isLength(d) { return d > 0 && isFinite(d); }
+    function keepLength(t) {
+        if (!t || !t.handler || t.rubyLength) return;
+        t.rubyLength = true;
+        var handler = t.handler;
+        t.handler = function (percent, time, duration) {
+            if (!isLength(duration) && (time > 0 || duration > 0)) {
+                duration = length;
+                if (!isFinite(time)) time = length;   // the end: Lampa's setEnd saves the length as the time
+                // no length known at all: 1 %, begun (resume.js works out the rest from the episode's runtime)
+                if (percent < 100) percent = length ? Math.min(100, Math.round(time / length * 100)) : 1;
+            }
+            return handler.call(this, percent, time, duration);
+        };
+    }
+
     // a save from this page whose time is where it already was: no new stamp, no write
     function keepStamps() {
         var update = Lampa.Timeline.update;
@@ -92,12 +112,18 @@
         // capture on window: before profiles.js's own listener on document sends the changes
         window.addEventListener('visibilitychange', function () { if (document.hidden) save(); }, true);
         window.addEventListener('pagehide', save, true);
-        if (Lampa.PlayerVideo && Lampa.PlayerVideo.listener) Lampa.PlayerVideo.listener.follow('pause', save);
+        if (Lampa.PlayerVideo && Lampa.PlayerVideo.listener) {
+            Lampa.PlayerVideo.listener.follow('pause', save);
+            Lampa.PlayerVideo.listener.follow('timeupdate', function (e) { if (isLength(e.duration)) length = e.duration; });
+        }
         // 'start' comes right before the player is given the stream (PlayerVideo.url)
         Lampa.Player.listener.follow('start', function (data) {
             at = native = resumeAt(data);
             wrapHls();
             playing = data;
+            var t = data && data.timeline;
+            length = t && isLength(+t.duration) ? +t.duration : 0;
+            keepLength(t);
         });
         Lampa.Player.listener.follow('destroy', function () { at = native = 0; playing = null; });
     }

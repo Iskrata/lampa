@@ -197,8 +197,9 @@ function playerLog(req, res) {
 // the player still asks (a closed tab's request isn't waiting) and, for a segment, while ffmpeg reads for it
 async function fed(hash, p, res, reading) {
     const end = swarms.waiting(hash.toLowerCase(), reading);
-    res.on('close', end);
-    try { return await p; } finally { end(); }
+    // (reading: a segment, the only requests whose giving up counts)
+    res.on('close', () => end(reading && 'gaveup'));
+    try { const v = await p; end(reading && 'served'); return v; } finally { end(); }
 }
 
 // An AirPlay TV at home fetched the stream through the public address: out to Cloudflare and back, and it got
