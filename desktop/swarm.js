@@ -12,6 +12,9 @@
 // Without the remux service (plain TorrServer) none of this runs.
 (function () {
     var POLL_MS = 5000, ASK_MS = 2500, SLOW_STUCK_MS = 30000, START_STUCK_MS = 60000, MAX_SWITCHES = 3, SWAP_SECS = 12, SWAP_TRIES = 3, EARLY_MS = 10000, EARLY_START_MS = 30000;
+    // or this much waiting in all within FROZEN_MS: stalls of 10-29 s each never reached SLOW_STUCK_MS, so a video that
+    // froze every minute played on as it was (one switch in a month with 56 waits over 10 s, 2026-11-20 to 12-20)
+    var FROZEN_TOTAL_MS = 30000, FROZEN_MS = 180000, JUMP_S = 10;
     // no file list this long after a release is opened: TorrServer found nobody to get the torrent's file list
     // from (Lampa itself gives up after 90 s with "torrent_parser_timeout")
     var LIST_MS = 45000;
@@ -288,6 +291,7 @@
         if (!current || !m) return;
         current.hash = m[1].toLowerCase();
         var c = current, played = false, begun = Date.now(), stuckSince = begun, slowSince = begun, seekTo = c.at, clock = { lastTime: -1, edge: 0 };
+        var frozen = [], ticked = begun, jumped = false;
         // a switch goes on where the last release stopped, whatever Settings → Player → timecode says
         if (seekTo && data.timeline) data.timeline.continued = true;
         var need = rubyPick.bitrate(c.release, c.movie || {}, c.target) || 0;
@@ -297,6 +301,12 @@
             if (seekTo && v.duration > 0) { Lampa.PlayerVideo.to(seekTo); seekTo = c.at = 0; }
             var plays = moving(v, clock);
             if (plays && v.currentTime > 0.2) played = true;
+            // a wait after a seek is the seek's (until it plays again), and a computer asleep waited for nothing
+            var tick = Math.min(Date.now() - ticked, POLL_MS * 2), moved = v.currentTime - clock.lastTime;
+            ticked = Date.now();
+            if (clock.lastTime >= 0 && !clock.edge && (v.seeking || moved < -1 || moved > JUMP_S + tick / 1000)) jumped = true;
+            else if (plays) jumped = false;
+            var still = played && !plays && !v.paused && !jumped;
             clock.lastTime = v.currentTime;
             if (plays || (played && v.paused)) stuckSince = Date.now();
             if (plays || (played && v.paused) || !v.currentSrc) slowSince = Date.now();
@@ -304,14 +314,18 @@
                 if (!h || current !== c || !watch) return;
                 var stuck = Date.now() - stuckSince, slow = Date.now() - slowSince, mbps = (h.Torrent && h.Torrent.download_speed || 0) * 8 / 1e6;
                 var waits = held(h, begun);
+                var behind = waits && need && mbps < need, total = 0;
+                if (still && behind) frozen.push({ at: Date.now(), ms: tick });
+                frozen = frozen.filter(function (f) { return Date.now() - f.at < FROZEN_MS; });
+                frozen.forEach(function (f) { total += f.ms; });
                 if (h.Swarm && h.Swarm.dead && stuck > POLL_MS) return switchRelease('dead');
                 // falling behind: the next release is readied now, so the switch (if it comes) needn't open it cold
-                if (slow > (played ? EARLY_MS : EARLY_START_MS) && waits && need && mbps < need && !c.readied && !c.exhausted && Lampa.Player.opened()) {
+                if ((slow > (played ? EARLY_MS : EARLY_START_MS) || total >= FROZEN_TOTAL_MS / 2) && behind && !c.readied && !c.exhausted && Lampa.Player.opened()) {
                     c.readied = true;
                     var n = nextRelease('slow');
                     if (n) rubySwap.ready(n, SWAP_SECS);
                 }
-                if (slow > (played ? SLOW_STUCK_MS : START_STUCK_MS) && waits && need && mbps < need && !c.exhausted) return switchRelease('slow');
+                if ((slow > (played ? SLOW_STUCK_MS : START_STUCK_MS) || total >= FROZEN_TOTAL_MS) && behind && !c.exhausted) return switchRelease('slow');
             });
         }, POLL_MS);
         console.log('Ruby swarm', 'watching', c.hash, need ? need.toFixed(1) + ' Mbit/s needed' : '');
@@ -330,7 +344,8 @@
         return true;
     }
     // held(heartbeat, since), moving(video, { lastTime, edge }): compat.js asks the same questions
-    window.rubySwarm = { unopened: unopened, held: held, moving: moving };
+    // trail(text): a line in the server's log (play.js)
+    window.rubySwarm = { trail: trail, unopened: unopened, held: held, moving: moving };
 
     function init() {
         wrapParser();

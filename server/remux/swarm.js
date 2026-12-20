@@ -129,6 +129,12 @@ function progress(hash) {
     if (w) w.grewAt = Date.now();
 }
 
+// is a player of another torrent waiting for data? (session.js: reading far ahead gives way to it)
+function othersWait(hash) {
+    for (const [h, w] of watched) if (h !== hash && w.waits.size) return true;
+    return false;
+}
+
 async function sample() {
     const now = Date.now();
     for (const [hash, w] of watched) {
@@ -171,4 +177,4 @@ async function report(list) {
     return { seeders: s.seeders, dead: deadList() };
 }
 
-module.exports = { waiting, progress, state, report, freeze, reload: load };
+module.exports = { waiting, progress, othersWait, state, report, freeze, reload: load };

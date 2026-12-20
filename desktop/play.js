@@ -421,32 +421,60 @@
     // facts go so the player's own play button shows. Reported 2026-10-17: after Continue an episode stayed
     // paused under the facts until the player's play button was clicked. Not reproduced in Chromium (plain HLS
     // and torrent → remux, both resuming at a saved time, played on), so what the video did is logged
-    // ("Ruby play") to find the cause.
+    // ("Ruby play", and the server's log) to find the cause.
+    // Found 2026-12-20: a Mac asleep between Play (12:29:22) and the stream (12:39:40). The tap was ten minutes old, so
+    // Safari paused the video as its sound became known (readyState 1), and the limit here, counted by the clock,
+    // had run out during the sleep: no retry, and the video sat paused with its data for two minutes. So time is counted
+    // in ticks awake, the play is tried again once there is data, and when Safari refuses that too, the next tap or key
+    // plays.
     var watching = 0, untrace = null, lastInput = 0;
     function untraced() { if (untrace) untrace(); untrace = null; }
     function stopWatching() { clearInterval(watching); untraced(); rubyFacts.stop(); }
     function untilPlaying() {
-        var since = Date.now(), pausedSince = 0, retried = false, userPaused = false, traced = null;
+        var ticks = 0, pausedAt = 0, tries = 0, userPaused = false, traced = null;
         rubyFacts.status('Starting…');
         clearInterval(watching);
         untraced();
         watching = setInterval(function () {
+            ticks++;
             var v = Lampa.PlayerVideo.video();
             if (v && v !== traced) {
                 untraced();
                 traced = v;
                 untrace = trace(v, function () { if (Date.now() - lastInput < 1000) userPaused = true; });
             }
-            if ((v && v.readyState >= 3 && v.currentTime > 0.2 && !v.paused) || userPaused || Date.now() - since > 300000) return stopWatching();
-            if (!v || !v.paused || v.readyState < 1) return (pausedSince = 0);
-            if (!pausedSince) return (pausedSince = Date.now());
-            if (Date.now() - pausedSince < 1500) return;
-            if (retried) { console.log('Ruby play', 'still paused, showing the player'); return stopWatching(); }
-            retried = true;
-            pausedSince = 0;
+            if ((v && v.readyState >= 3 && v.currentTime > 0.2 && !v.paused) || userPaused || ticks > 600) return stopWatching();
+            if (!v || !v.paused || v.readyState < 1) return (pausedAt = 0);
+            if (!pausedAt) return (pausedAt = ticks);
+            if (ticks - pausedAt < 3) return;
+            // once before there is data, once with it
+            if (tries === 1 && v.readyState < 3) return;
+            if (tries > 1) {
+                console.log('Ruby play', 'still paused, showing the player');
+                rubySwarm.trail('start refused: paused with data, waiting for a tap');
+                Lampa.Noty.show('Press play to start');
+                playOnTap(v);
+                return stopWatching();
+            }
+            tries = v.readyState < 3 ? 1 : 2;
+            pausedAt = 0;
             console.log('Ruby play', 'paused before it played, playing again');
+            rubySwarm.trail('paused before it played (ready ' + v.readyState + '), playing again');
             Lampa.PlayerVideo.play();
         }, 500);
+    }
+
+    // the next tap or key plays a video Safari refused. After Lampa's own handling of it, which may play it already
+    // (its playpause does nothing while the player is loading)
+    function playOnTap(v) {
+        var off = function () { ['click', 'touchend', 'keydown'].forEach(function (n) { document.removeEventListener(n, tap, true); }); };
+        var tap = function (e) {
+            if (e.type === 'keydown' && [13, 32, 415, 10252].indexOf(e.keyCode) < 0) return;
+            off();
+            setTimeout(function () { if (Lampa.Player.opened() && Lampa.PlayerVideo.video() === v && v.paused) Lampa.PlayerVideo.play(); }, 0);
+        };
+        ['click', 'touchend', 'keydown'].forEach(function (n) { document.addEventListener(n, tap, true); });
+        v.addEventListener('playing', off, { once: true });
     }
 
     // logs the video's playback events; returns the function that stops it

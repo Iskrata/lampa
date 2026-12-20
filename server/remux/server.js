@@ -226,6 +226,22 @@ function lanRedirect(req, url) {
     return to;
 }
 
+// This episode is made to its end: the torrent's next one is made too while it plays (session.js prefetch), so it
+// starts from disk and a thin torrent gets the whole episode's time for it
+function nextEpisode(s, hash, lang) {
+    if (draining || !s.whole()) return;
+    if (!s.next) s.next = torrserver('/torrents', { action: 'get', hash }).then(t => {
+        const order = e => e.season * 1000 + e.episode;
+        const all = ((t && t.file_stats) || []).map(f => ({ id: f.id, e: warms.episodeOf(f.path.split('/').pop()) })).filter(f => f.e && warms.isVideo(f.id, t));
+        const me = all.find(f => String(f.id) === String(s.m.index));
+        const next = me && all.filter(f => order(f.e) > order(me.e)).sort((a, b) => order(a.e) - order(b.e))[0];
+        if (!next) return null;
+        console.log(`${hash.slice(0, 8)}:${s.m.index} is all made: the next episode is file ${next.id}`);
+        return session(hash, String(next.id), lang);
+    }).catch(e => { console.error('next episode:', e.message); return null; });
+    s.next.then(n => n && n.prefetch());
+}
+
 async function handle(req, res) {
     const url = new URL(req.url, 'http://x');
     const parts = url.pathname.replace(/^.*?\/gst\//, '').split('/').map(decodeURIComponent);
@@ -318,9 +334,15 @@ async function handle(req, res) {
     }
     if (b === 'init.mp4') return sendFile(res, await fed(hash, s.init(), res), req.headers.range);
     if ((m = /^seg(\d+)\.m4s$/.exec(b))) {
-        const t0 = Date.now(), file = await fed(hash, s.segment(+m[1]), res, () => s.reading(+m[1])), bd = s.m.bounds;
+        const t0 = Date.now(), bd = s.m.bounds, secs = (bd[+m[1] + 1] - bd[+m[1]]) || 0;
+        let served = false;
+        res.on('close', () => { if (!served) releases.paced(hash, s.m.index, +m[1], secs, t0, false); });
+        s.askedAt = t0;
+        const file = await fed(hash, s.segment(+m[1]), res, () => s.reading(+m[1]));
+        if (!res.destroyed) { served = true; releases.paced(hash, s.m.index, +m[1], secs, t0, true); }
         sendFile(res, file, req.headers.range);
-        releases.sent(hash, s.m.index, +m[1], (bd[+m[1] + 1] - bd[+m[1]]) || 0, Date.now() - t0);
+        nextEpisode(s, hash, lang(l));
+        releases.sent(hash, s.m.index, +m[1], secs, Date.now() - t0);
         // the player waited for this one (the first segment, a seek, or the download falling behind)
         if (Date.now() - t0 > SLOW_MS) console.log(`${hash.slice(0, 8)}:${s.m.index} seg${m[1]} in ${sec(Date.now() - t0)} (${await swarm(hash)})`);
         return;
@@ -393,6 +415,12 @@ function keepCache() {
 
 // a failed request or a file that won't delete must not stop the service
 process.on('unhandledRejection', e => console.error('unhandled:', e && e.message || e));
+// nor must a file error thrown from a timer or a pipe, where no request catches it (both crashes so far: 2026-10-22,
+// 2026-11-24, ENOENT). Anything else may have left the service broken: logged whole, and Windows starts it again
+process.on('uncaughtException', e => {
+    console.error('uncaught:', e && e.stack || e);
+    if (!e || !['ENOENT', 'EPERM', 'EBUSY', 'EACCES'].includes(e.code) || !e.syscall) process.exit(1);
+});
 
 // An install a deploy didn't make current (the file cfg.activeFile names another) stays idle: Windows starts
 // both installs' services at boot, and only one may answer

@@ -275,6 +275,17 @@ Measured 2026-10-20 on the home server (scripts run there against its TorrServer
   Only peers that accept incoming connections are reachable. It connected to 1-5 of the 120-148 peers it knew
   about.
 
+## Making the rest ahead (`session.js`)
+
+While someone watches, the rest of the file is made ahead, at most `FAR_BYTES` (8 GB: an episode, most of a film), then
+the torrent's next episode (`server.js` `nextEpisode`), so a thin torrent's good minutes carry it over its bad ones
+(the user's call, 2026-12-20; before, 30 segments, about 3-5 min). Only 30 segments ahead while the disk has under 25 GB
+free or a player of another torrent waits for data. A run that reaches video made before stops, and one starts at the
+next gap (`fill`), so a seek back doesn't read it all again. Segments go 2 h after the last use, as before. Translated
+subtitles stay 30 segments ahead at most: they cost money. Checked 2026-12-20 with this service on a stand-in
+TorrServer and two 15-min episodes: 33 segments made while another player waited, then all 150 and the next
+episode's 150; a hole of 10 filled by reading 18 % of the file; its folder deleted: the next request still answered.
+
 ## Opening a file again (`source.js`)
 
 **Why a reopen was as slow as the first open.** Lampa drops the torrent when the player closes (`/gst/remove`),
@@ -359,7 +370,7 @@ next episode while one plays (desktop/README.md "Warming up").
 - TorrServer closes a torrent 30 s after nobody reads it (`TorrentDisconnectTimeout`) and keeps its pieces in
   memory (`UseDisk` off). So what a warm-up leaves for Play is on disk: the file list, the start and index, the
   session and those segments.
-- At most 2 at once (429 otherwise), one per torrent (409). A file whose same segments were warmed in the last
+- At most 2 at once (429 otherwise; not for a player waiting for its start, `now=1`, or switching, `like=`), one per torrent (409). A file whose same segments were warmed in the last
   30 min answers at once (`again`), if they are still on disk (a player may have played past them and pruned
   them, or closed the session).
 - The log has one line per warm-up: `warm b43df67a:255 S2E3 in 64.4 s: file list 0.1 s, open 23.6 s, seg0-4 40.7 s`.
@@ -556,6 +567,16 @@ browser no longer needs Jackett's key. `GET /gst/pick?tmdb=&kind=[&season=&episo
      marked failed: S2E12 got 1080p 2 and 720p 3 instead of nothing. With the failures expiring, the same
      copy gave S2E12 1080p 2 (SiGMA and KONTRAST, failed slow 21-27 h before) and 720p 2 without the
      fallback; `0b667957`, failed slow 4.9 h before, was still left out.
+   - **Slow** (since 2026-12-20, `releases.paced`): a release that kept a player waiting, by the server's own count or
+     the player's report, is out for 6 h, then 24 h, 3 days and 7 days as it happens again (`SLOW_KEEP_MS`; one viewing
+     counts once), and isn't "played first" again until 20 min of it were sent without a freeze. The player's buffer is
+     guessed: each segment sent adds its length (30 s at most), waiting takes away, and 20 s below nothing within 5 min
+     is a freeze that counts. Starts, seeks and warm-ups don't. A request the player hangs up on does (an AirPlay TV
+     asks four times, 5 s each, and the phone may be locked, so nobody else reports it). Why: from 2026-11-20 to 12-20
+     two Desperate Housewives packs (363e31e3 S04, 98dbecc5 S03) took 57 % of the 191 segments waited over 3 s for, and
+     64 of 82 picks for those seasons still began with one: 120 s without a long wait made them "played" again.
+     Replayed on that month's log (which lacks the requests given up on) the rule marks 98dbecc5 on 11-27 and 363e31e3
+     on 12-05, nothing else. The rest as above: offered when nothing else is left, and as an `upgrade`.
 6. **The answer:** each resolution's releases, best first, at most 10, one listing per torrent (several
    indexers list the same one). `upgrade`: up to 3 per resolution that failed lately, which a player only moves up
    to after measuring them keep up (desktop/upgrade.js), never starts with or switches down to. Each is what Lampa's torrent flow reads (`Title`, `Size`, `Seeders`,
@@ -896,7 +917,7 @@ one given `mtbg` keeps it once the quota is back. Checked in Node with both serv
   before with their translations. The answer adds to the glossary and notes, kept per title
   (`REMUX_SUBS/tr-<movie|tv><tmdb>-bg.json`), so a series' episodes share them.
 - **When.** From the first request for the track, the English lines from 30 s behind the player on are
-  translated as ffmpeg writes them (up to 2 min ahead of the player: AHEAD segments): 40 at a time, or fewer
+  translated as ffmpeg writes them (at most AHEAD segments, 3-5 min, ahead of the player): 40 at a time, or fewer
   once the first of them is within 60 s of the player's latest video segment (each call sends the title's ~800
   tokens again, and ffmpeg's English came in 2-6 lines at a time: the first live test made calls of 6 and 2
   lines). A subtitle segment the

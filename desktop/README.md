@@ -411,6 +411,12 @@ refused twice, the facts went. The video's play/pause/seek/stall events are logg
 the real cause the next time it happens (Safari wasn't checked: safaridriver couldn't attach that day).
 Still reported 2026-10-18. Likely cause: Continue's jump to the saved time paused the video and relied on a
 later `play()`; Player → Seeking now jumps without pausing.
+  **A start from before a sleep** (2026-12-20, The Rookie S8E8, Mac Safari): Play at 12:29:22, the Mac asleep, the
+  stream at 12:39:40. The tap was ten minutes old, so Safari paused the video at `readyState` 1, and the retry's 5-min
+  limit, counted by the clock, had run out in the sleep: the video sat paused with its data for 2 min. Now the limit
+  counts time awake, the play is tried once without data and once with it, and if Safari refuses both, "Press play to
+  start" shows and the next tap or key plays (`playOnTap`; the server's log says `start refused`). Checked in Node with a
+  fake clock; that the Mac slept is inferred from no request for ten minutes. Not checked in Safari.
 
 Settings → Interface → "Pick torrents for me" turns all of this off.
 
@@ -608,6 +614,11 @@ for it on 2026-10-20, after Spider-Man No Way Home wouldn't load on a phone: the
     was switched 3 s into playing. The bitrate needed is per episode (`rubyPick.bitrate` with Play's
     `rubyPlay.target()`): before 2026-10-20 a series started by Play went in without its episode, and a pack
     was worked out as a film (Friends S01-S10, 182 GB over 110 min: "220.6 Mbit/s needed" instead of 2.2).
+  - **Too slow in all** (since 2026-12-20): 30 s of such waiting within 3 min, in pieces, counts as the 30 s in one go
+    does (the next release is readied at 15 s). Waits after a seek don't, until it plays again. In the month before, 56
+    segments took over 10 s and one switch happened, because each freeze ended before 30 s. Replayed in Node with a fake
+    clock, 15 s frozen after every 20 s played: the old code never switched, the new one did at 70 s; none for 6 s
+    hiccups a minute apart, seeks, a pause, a slow device, or a fast torrent.
   - **A TV that stopped asking** (2026-12-20, Desperate Housewives S4E9 and E10 from an iPhone to a Samsung TV): the
     only 1080p (363e31e3) had 4 peers at 0.2-0.5 MB/s. The TV asked for the next segment four times, 5 s each
     (Caddy: `499` at 21:04:08, :13, :18, :23), then for nothing more, so `Swarm.waiting` was 0 and "too slow" never

@@ -7,7 +7,9 @@
 // whatever it was opened for: bbbc0a68, Vikings S06, failed on 2026-10-20 opened from Vikings: Athelstan's
 // Journal's page, tv 65491), or until it plays (picked by hand). One that played for a title comes first in its
 // resolution for that title. Kept across restarts in REMUX_RELEASES:
-//   { "<m|t><tmdb>": { "<hash>": { ok: time, fail: time, wrong: time, why, title } } }
+//   { "<m|t><tmdb>": { "<hash>": { ok: time, fail: time, wrong: time, why, title, slow: times, slowAt: time } } }
+//   * slow: it kept a player waiting (paced() below, or the player's own report): out for SLOW_KEEP_MS, longer each
+//     time, and not "played first" again until CLEAN_S of it played without a freeze
 'use strict';
 const fs = require('fs');
 const cfg = require('./config');
@@ -18,6 +20,11 @@ const PLAYED_S = 120;
 // then one slow minute each banned them for good and S2E12 had nothing left. Dead (nothing sent for 25 s while
 // a tracker still lists it) is a stronger sign. No video in it doesn't change: kept. Unknown reasons: a day.
 const HOUR = 3600e3, FAIL_KEEP_MS = { slow: 6 * HOUR, nopeers: 6 * HOUR, dead: 24 * HOUR, nofiles: Infinity };
+// A release that stalls again and again, out for longer each time. 6 h each time let two thin packs stay "played
+// first": they took 57 % of the month's stalls (191 segments waited over 3 s for, 2026-11-20 to 12-20), on 7 and 3
+// days, and 64 of 82 picks still began with them, as 120 s without a long wait made them "played" again
+const SLOW_KEEP_MS = [6 * HOUR, 24 * HOUR, 72 * HOUR, 168 * HOUR], CLEAN_S = 1200;
+const slowKeep = n => SLOW_KEEP_MS[Math.min(n, SLOW_KEEP_MS.length) - 1] || 0;
 const failKeep = why => FAIL_KEEP_MS[why] || 24 * HOUR;
 
 let titles = {}, frozen = false;
@@ -75,14 +82,52 @@ function sent(hash, file, segment, seconds, waited) {
     console.log(`${hash.slice(0, 8)} played ${Math.round(s.seconds)} s of ${s.title}: offered first from now on`);
 }
 
+// Did the player freeze? A segment asked for at t0 was sent now (served), or the player gave up on it. Its buffer is
+// guessed: each segment sent adds its length (up to BUFFER_S), the time spent waiting takes away. Below nothing, the
+// picture stood still. FROZEN_S of that within FROZEN_MS is a release that can't keep up. Only segments asked for
+// one after another count: a start or a seek waits on a cold torrent however good it is, and warm-ups don't come
+// through here. Replayed on the month's log (2026-11-20 to 12-20): 98dbecc5 on 11-27 and 363e31e3 on 12-05, no other
+const BUFFER_S = 30, FROZEN_S = 20, FROZEN_MS = 5 * 60e3, SEEK = 40, APART_MS = 15 * 60e3;
+function paced(hash, file, segment, seconds, t0, served) {
+    const s = seen.get(hash.toLowerCase()), now = Date.now();
+    if (!s || !s.title) return;
+    let p = s.pace;
+    if (!p || p.file !== file || segment < p.last || segment - p.last > SEEK || t0 - p.end > APART_MS)
+        p = s.pace = { file, first: segment, last: segment, end: now, buffer: 0, frozen: [], clean: 0 };
+    const waited = Math.max(0, now - Math.max(t0, p.end)) / 1000;
+    p.end = now;
+    if (segment === p.first) { if (served) p.buffer = seconds; return; }   // the start itself, and its retries
+    const again = served && segment === p.last;   // sent before (a retry's answer, a second read)
+    p.buffer -= waited;
+    if (p.buffer < 0) { p.frozen.push({ at: now, s: -p.buffer }); p.buffer = 0; p.clean = 0; }
+    if (served && !again) { p.last = segment; p.buffer = Math.min(BUFFER_S, p.buffer + seconds); p.clean += seconds; }
+    p.frozen = p.frozen.filter(f => now - f.at < FROZEN_MS);
+    const total = p.frozen.reduce((x, f) => x + f.s, 0);
+    if (total >= FROZEN_S) {
+        p.frozen = [];
+        console.log(`${hash.slice(0, 8)} froze the player for ${Math.round(total)} s within 5 min`);
+        failed(hash, 'slow', null, s.name);
+    } else if (p.clean >= CLEAN_S) {
+        p.clean = 0;
+        for (const t of Object.values(titles)) { const r = t[hash.toLowerCase()]; if (r && r.slow) { delete r.slow; delete r.slowAt; save(); } }
+    }
+}
+
 // title: { tmdb, kind } when the caller knows it (a player's report), else the title this hash was seen with
 function failed(hash, why, title, name) {
     hash = hash.toLowerCase();
     const s = seen.get(hash), key = title && title.tmdb ? titleKey(title.tmdb, title.kind) : s && s.title;
     if (!key) return false;
     mark(key, hash, 'fail', why, name || s && s.name);
+    let keep = failKeep(why);
+    if (why === 'slow') {
+        // one viewing counts once: the server's own count and the player's report are the same stall
+        const r = titles[key][hash];
+        if (!r.slow || Date.now() - r.slowAt > SLOW_KEEP_MS[0]) r.slow = (r.slow || 0) + 1;
+        r.slowAt = Date.now();
+        keep = slowKeep(r.slow);
+    }
     if (s) s.done = false, s.seconds = 0, s.sent.clear();
-    const keep = failKeep(why);
     console.log(`${hash.slice(0, 8)} failed (${why}) for ${key}: not offered ${keep === Infinity ? 'again' : `for ${keep / HOUR} h`}`);
     return true;
 }
@@ -105,13 +150,18 @@ function of(tmdb, kind, nameKey) {
         l.ok = Math.max(l.ok, r.ok || 0);
         if ((r.fail || 0) > l.fail) l.fail = r.fail, l.why = r.why;
         if (r.title) l.title = r.title;
+        if ((r.slowAt || 0) > (l.slowAt || 0)) l.slowAt = r.slowAt, l.slow = r.slow;
     }
     const played = new Set(), bad = new Set(), names = new Set(), why = new Map();
-    for (const [h, l] of Object.entries(last)) if (l.fail > l.ok && now - l.fail < failKeep(l.why)) { bad.add(h); why.set(h, l.why); if (l.title && nameKey) names.add(nameKey(l.title)); }
+    for (const [h, l] of Object.entries(last)) {
+        const slow = l.slow && now - l.slowAt < slowKeep(l.slow);
+        if (!slow && !(l.fail > l.ok && now - l.fail < failKeep(l.why))) continue;
+        bad.add(h); why.set(h, slow ? 'slow' : l.why); if (l.title && nameKey) names.add(nameKey(l.title));
+    }
     const wrongs = new Set(), wrongNames = new Set();
     for (const [h, r] of Object.entries(titles[titleKey(tmdb, kind)] || {})) {
         if ((r.wrong || 0) > (r.ok || 0)) { wrongs.add(h); if (r.title && nameKey) wrongNames.add(nameKey(r.title)); }
-        else if ((r.ok || 0) > last[h].fail) played.add(h);
+        else if ((r.ok || 0) > last[h].fail && !last[h].slow) played.add(h);
     }
     return { played, failed: bad, failedWhy: why, failedNames: names, wrong: wrongs, wrongNames };
 }
@@ -125,4 +175,4 @@ function lastPlayed(hash) {
     return ok;
 }
 
-module.exports = { watching, sent, failed, wrong, of, lastPlayed, freeze, reload: load };
+module.exports = { watching, sent, paced, failed, wrong, of, lastPlayed, freeze, reload: load };

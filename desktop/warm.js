@@ -15,13 +15,17 @@
     // Mac app, open all day, from warming Desperate Housewives S3E20 at 14:03 UTC: it had warmed it at 08:59
     // (2026-11-27, the start then waited 59 s for a cold torrent)
     var DWELL_MS = 1500, AFTER_S = 60, AGAIN_MS = 30 * 60000;
+    // the server busy with two others: asked again this often, this many times. Refused ones counted as warmed for
+    // AGAIN_MS (15 in two days, 2026-12-18 to 20)
+    var BUSY_MS = 15000, BUSY_TRIES = 8;
     var busy = false, queue = [], done = {};   // key -> when it was asked
 
     function url() { return Lampa.Torserver.url(); }
     function isShow(c) { return !!(c.original_name || c.first_air_date || c.number_of_seasons); }
 
     // q: the query for /gst/warm; key: what it warms (asked once per page load); later: after the others, kept
-    function ask(key, q, later) {
+    // tries: how often the server was busy for it already
+    function ask(key, q, later, tries) {
         if (Date.now() - (done[key] || 0) < AGAIN_MS) return;
         if (busy) {
             if (later) queue.push({ key: key, q: q, later: true });
@@ -31,7 +35,12 @@
         busy = true;
         done[key] = Date.now();
         var t0 = Date.now();
-        fetch(url() + '/gst/warm?' + q, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+        fetch(url() + '/gst/warm?' + q, { cache: 'no-store' }).then(function (r) {
+            if (r.status !== 429) return r.json();
+            delete done[key];
+            if ((tries || 0) < BUSY_TRIES) setTimeout(function () { if (!Lampa.Player.opened() || /:/.test(key)) ask(key, q, true, (tries || 0) + 1); }, BUSY_MS);
+            return { error: 'busy' };
+        }).then(function (j) {
             console.log('Ruby warm', key, j.error || 'segments ' + j.segments.join('-') + (j.again ? ' (warm already)' : ''), 'in', Date.now() - t0, 'ms');
         }, function () {}).then(function () {
             busy = false;

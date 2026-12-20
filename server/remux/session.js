@@ -15,6 +15,11 @@ const translate = require('./translate');
 const swarm = require('./swarm');
 const cfg = require('./config');
 
+// How far ahead of the player: AHEAD segments always, and the rest of the file (up to FAR_BYTES, about an episode or
+// most of a film) while the disk keeps FAR_FREE and no player of another torrent waits for data. Asked for by the
+// user, 2026-12-20: a thin torrent is faster than the video at times and slower at others (363e31e3, Desperate
+// Housewives S04, 0.2 to 9 MB/s for ~1 needed), so what it sends in the good minutes carries it over the bad ones
+const FAR_BYTES = 8e9, FAR_FREE = 25e9, FAR_CHECK_MS = 5000;
 const AHEAD = 30, BEHIND = 40, WAIT_MS = 90000, JUMP = 6, SLACK_S = 0.05;
 // Handover (README "Restarts"): a process handing over to the next one (a deploy) keeps its ffmpeg runs going
 // up to DRAIN_AHEAD segments past the last request (about 5 min), into the folder both processes share. Each
@@ -49,6 +54,7 @@ class Session {
         this.subWant = 0;   // ffmpeg may run until this segment for a subtitle request (flow)
         this.used = Date.now();
         this.waiters = [];
+        this.filled = new Set();   // where fill() started a run
         this.cues = media.subs.map(() => new Map());   // per subtitle: "start|text" -> cue
         // subtitle files of the torrent (media.js sidecars): read whole, once
         this.sidecars = Promise.all(media.subs.map((s, k) => s.sidecar != null && sidecar.cues(media.hash, s.sidecar, s.lang)
@@ -91,7 +97,8 @@ class Session {
             const p = spawn(cfg.ffmpeg, ffmpegArgs(this.m, 0, { duration: 1 }), { stdio: ['ignore', 'pipe', 'pipe'] });
             let done = false, err = '';
             const sp = new Splitter({
-                onInit: buf => { done = true; fs.writeFileSync(file, buf); p.kill(); resolve(file); },
+                // (a folder deleted meanwhile: an error for this request; thrown in here it stopped the service, 2026-10-22)
+                onInit: buf => { done = true; p.kill(); try { fs.writeFileSync(file, buf); resolve(file); } catch (e) { reject(e); } },
                 onFragment: () => {}
             });
             p.stdout.on('data', c => { if (!done) sp.push(c); });
@@ -106,7 +113,7 @@ class Session {
         this.used = Date.now();
         this.lastReq = n;
         this.prune();
-        if (this.has(n)) { this.flow(); return this.file(n); }
+        if (this.has(n)) { this.flow(); this.fill(); return this.file(n); }
         // the other process's ffmpeg is making it (a handover): wait for its file, start our own run only if
         // that run ends or stops short of n
         if (this.peerMakes(n)) {
@@ -141,12 +148,48 @@ class Session {
         try {
             if (!j || j.ended) return fs.rmSync(f, { force: true });
             const tmp = f + '.' + process.pid;
-            fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, start: j.start, cur: j.cur, upto: this.lastReq + this.ahead(), delay: this.delay }));
+            fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, start: j.start, cur: j.cur, upto: this.lastReq + Math.min(this.ahead(), DRAIN_AHEAD), delay: this.delay }));
             fs.renameSync(tmp, f);
         } catch (e) { /* the next beat */ }
     }
 
-    ahead() { return this.draining ? DRAIN_AHEAD : AHEAD; }
+    ahead() {
+        if (this.draining) return DRAIN_AHEAD;
+        if (swarm.othersWait(this.m.hash.toLowerCase())) return AHEAD;
+        if (Date.now() - (this.farAt || 0) > FAR_CHECK_MS) {
+            this.farAt = Date.now();
+            let free = 0;
+            try { const d = fs.statfsSync(this.dir); free = d.bavail * d.bsize; } catch (e) { /* AHEAD then */ }
+            const b = this.m.bounds, each = this.m.bandwidth / 8 * b[b.length - 1] / (b.length - 1);
+            this.far = free > FAR_FREE && each > 0 ? Math.floor(FAR_BYTES / each) : 0;
+        }
+        return Math.max(AHEAD, this.far);
+    }
+
+    // the first segment from the player's place on that isn't made (past the last one: all of them are)
+    gap() {
+        let n = this.lastReq;
+        while (n < this.m.bounds.length - 1 && this.has(n)) n++;
+        return n;
+    }
+    whole() { return this.gap() >= this.m.bounds.length - 1; }
+
+    // No run is going and the player is served from disk (a run ended at video made before, the service restarted):
+    // start at the gap before the player gets there. Once per place: one ffmpeg makes nothing at isn't tried again
+    fill() {
+        if (this.closed || this.draining || (this.job && !this.job.ended)) return;
+        const n = this.gap();
+        if (n >= this.m.bounds.length - 1 || n - this.lastReq > this.ahead() - 10 || this.filled.has(n) || this.peerMakes(n)) return;
+        this.filled.add(n);
+        this.start(n);
+    }
+
+    // the next episode, made while the one before plays from disk (server.js): left alone once someone plays it
+    prefetch() {
+        if (Date.now() - (this.askedAt || 0) < 10 * 60e3) return;
+        this.used = Date.now();
+        if (this.job && !this.job.ended) this.flow(); else this.fill();
+    }
 
     // Handover: run ahead further, and say whether this session's work is done (no run, or one held back)
     drain() {
@@ -184,7 +227,7 @@ class Session {
         j.proc.on('close', code => {
             j.ended = true;
             // ffmpeg reached the end of the file: the last segment is complete
-            if (code === 0 && this.job === j) this.write(j, j.cur);
+            if (code === 0 && this.job === j) try { this.write(j, j.cur); } catch (e) { console.error(`${m.hash.slice(0, 8)}:${m.index} last segment: ${e.message}`); }
             if (code && !j.killed) console.error(`ffmpeg ${m.hash}:${m.index} from ${n} exited ${code}: ${err.trim()}`);
             this.notify();
         });
@@ -197,7 +240,7 @@ class Session {
 
     stop() {
         const j = this.job;
-        if (j && !j.ended) { j.killed = true; j.proc.kill(); }
+        if (j && !j.ended) { j.killed = true; j.proc.kill(); this.filled.delete(j.start); }
         this.job = null;
         clearInterval(this.beating);
         this.beat();
@@ -210,7 +253,14 @@ class Session {
         const n = Math.max(j.start, this.index(t || 0));
         if (process.env.REMUX_DEBUG) console.log(`frag t=${t && t.toFixed(3)} -> seg ${n} [${this.m.bounds[n].toFixed(3)}, ${this.m.bounds[n + 1].toFixed(3)})`);
         if (this.delay == null) this.delay = j.splitter.delay;   // the same for every run of this file
-        if (n > j.cur) { this.write(j, j.cur); j.cur = n; }
+        if (n > j.cur) {
+            this.write(j, j.cur);
+            j.cur = n;
+            // video made before (a seek back to before it): not read from the torrent again, on at its end
+            let made = n;
+            while (made < this.m.bounds.length - 1 && made - n <= JUMP && this.has(made)) made++;
+            if (made - n > JUMP) { this.stop(); return this.fill(); }
+        }
         j.frags.push(buf);
         swarm.progress(this.m.hash.toLowerCase());
         this.flow();
@@ -268,7 +318,10 @@ class Session {
     }
 
     prune() {
-        for (const f of fs.readdirSync(this.dir)) {
+        let names;
+        // the folder is gone (deleted by hand, or by the other install): made again, or every segment fails
+        try { names = fs.readdirSync(this.dir); } catch (e) { fs.mkdirSync(this.dir, { recursive: true }); return; }
+        for (const f of names) {
             const m = /^seg(\d+)\.m4s$/.exec(f);
             // (a segment being sent right now can't be deleted on Windows: the next prune gets it)
             if (m && +m[1] < this.lastReq - BEHIND) try { fs.rmSync(path.join(this.dir, f), { force: true }); } catch (e) { /* next time */ }
@@ -498,8 +551,10 @@ class Session {
             if (this.closed) return;
             // (the player's latest video segment: lines up to SOON_S past it go now, later ones 40 at a time)
             const pos = this.m.bounds[this.lastReq] || 0;
+            // and none further than AHEAD segments on: ffmpeg may have made the whole episode, and each line costs money
+            const until = this.m.bounds[Math.min(this.lastReq + AHEAD, this.m.bounds.length - 1)];
             const p = this.mtWait.length ? b.next(this.englishRef(), Math.min(...this.mtWait), URGENT)
-                : b.next(this.englishRef(), Math.max(0, pos - 30), undefined, pos + SOON_S);
+                : b.next(this.englishRef().filter(c => c.start < until), Math.max(0, pos - 30), undefined, pos + SOON_S);
             if (p) p.then(step); else setTimeout(step, PUMP_MS).unref();
         };
         step();
@@ -583,7 +638,8 @@ class Session {
             if (!run) continue;
             // each run's subtitle times start at its -ss; shown in step with the video (mp4.js)
             const shift = seekTime(this.m, this.m.bounds[+run[1]]) + (this.delay || 0);
-            const text = fs.readFileSync(path.join(this.dir, f), 'utf8');
+            let text;
+            try { text = fs.readFileSync(path.join(this.dir, f), 'utf8'); } catch (e) { continue; }
             for (const block of text.split(/\r?\n\r?\n/)) {
                 // a line the run started inside is before its 0, and ffmpeg signs each field ("00:-1.-700" is
                 // -1.7 s: media.js ffmpegArgs)

@@ -7,7 +7,8 @@
 //    loading screen showed before the card hid it.
 // Runs where play.js does.
 (function () {
-    var POLL_MS = 1000;
+    // (each asks TorrServer for the torrent and its piece map; a third of all requests, 12,831 in two days, at 1 s)
+    var POLL_MS = 2000;
     // index: the file the player opened (from the player's start), the one Startup is asked for
     var hash = '', index = '', net = null;
 

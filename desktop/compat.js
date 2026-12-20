@@ -251,7 +251,7 @@
     function makeStart(src, c) {
         var m = /^(.*\/gst\/)([0-9a-f]{40})\/master\.m3u8\?(?:.*&)?index=(\d+)/i.exec(src);
         if (!m) return Promise.resolve(false);
-        var q = 'hash=' + m[2] + '&index=' + m[3] + (c && c.resume ? '&at=' + Math.floor(c.resume) : '') +
+        var q = 'now=1&hash=' + m[2] + '&index=' + m[3] + (c && c.resume ? '&at=' + Math.floor(c.resume) : '') +
             (/[?&]lang=ja\b/.test(src) ? '&lang=ja' : '');
         return fetch(m[1] + 'warm?' + q, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
             console.log('Ruby compat', 'start made:', j ? 'segments ' + j.segments.join('-') : 'no');

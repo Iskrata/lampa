@@ -2,6 +2,7 @@
 //   GET /gst/warm?link=<magnet or this service's /gst/link>[&season=&episode=][&at=|&pct=][&secs=][&lang=ja][&title=]
 //   GET /gst/warm?link=...&like=<hash>:<file>   (the same episode as that file of another torrent, by its name: a player
 //                                                switching releases, desktop/swap.js)
+//   GET /gst/warm?hash=<hash>&index=<file>&now=1...   (the start a player waits for, desktop/compat.js: never 'busy')
 //   GET /gst/warm?hash=<hash>&index=<file>[&at=|&pct=][&lang=ja]        (a file of a torrent already added: the next
 //                                                                   episode in the player's playlist)
 // adds the torrent to TorrServer, waits for its file list, opens the file as the master does (probe and index,
@@ -41,6 +42,8 @@ function pickFile(files, season, episode) {
     return videos.sort((a, b) => (b.length || 0) - (a.length || 0))[0];
 }
 
+const isVideo = (id, t) => t.file_stats.some(f => f.id === id && VIDEO.test(f.path || ''));
+
 async function fileList(hash) {
     const until = Date.now() + LIST_MS;
     for (;;) {
@@ -68,8 +71,9 @@ async function warm(q, session) {
         if (e) ({ season, episode } = e);
     }
     if (!/^[0-9a-f]{40}$/.test(hash) && !allowed(link)) throw fail(400, 'link=<magnet> or hash=&index= needed');
-    // a player switching releases (like=) isn't kept waiting by warm-ups for later
-    if (running.size >= AT_ONCE && !like) throw fail(429, 'busy');
+    // a player switching releases (like=) or waiting for its start (now=) isn't kept waiting by warm-ups for later:
+    // on 2026-12-20 21:05-21:10 the start was refused 8 times while Desperate Housewives S4 wouldn't play
+    if (running.size >= AT_ONCE && !like && !q.get('now')) throw fail(429, 'busy');
     const key = hash || link;
     if (running.has(key)) throw fail(409, 'already warming');
     running.add(key);
@@ -133,4 +137,4 @@ async function warm(q, session) {
     }
 }
 
-module.exports = { warm, episodeOf, pickFile };
+module.exports = { warm, isVideo, episodeOf, pickFile };
