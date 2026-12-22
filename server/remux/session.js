@@ -427,8 +427,10 @@ class Session {
         const said = path.join(this.dir, `said-${id}-${n}.txt`);
         try { return fs.readFileSync(said, 'utf8'); } catch (e) { /* the first time */ }
         const from = this.m.bounds[n], to = this.m.bounds[n + 1];
-        // only the running ffmpeg writes them: none, or one from a later segment (a seek), never will
-        const passed = () => { const j = this.job; return !j || n < j.start || j.cur > n || j.ended; };
+        // only the running ffmpeg writes them: none, or one from a later segment (a seek), never will. Video made here means
+        // an earlier run wrote the lines too: on 2026-12-22 Safari asked for the pruned seg232 at seg285, and with a new run
+        // at 232, sub0-285 waited for it to come by, four requests of 4.8 s in a row
+        const passed = () => { const j = this.job; return !j || n < j.start || j.cur > n || j.ended || this.has(n); };
         // (a translation waits for the file's own English it is made from)
         const own = /^sub(\d+)$/.exec(id) || (/^mt/.test(id) && this.english && !this.better && [id, '0']);
         if (own && this.m.subs[+own[1]].sidecar == null && !passed()) {

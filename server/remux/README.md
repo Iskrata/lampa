@@ -808,6 +808,9 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
     S1E12 DVD rip median 0.32 s, 90 % within 1.0 s; S1E13 DVD rip median 0.38 s, 90 % within 1.2 s (DVD
     subtitles reword lines, and part of that is the measurement's own noise). End to end through the service
     (test file, ALL CAPS lines, a stand-in download in mixed case shifted 3 s): 45 anchors, shift -2.9 s.
+- **Lines already on disk aren't waited for.** A subtitle segment waits until ffmpeg is past it, unless its video is made
+  (since 2026-12-22): Safari asked for a pruned segment 53 behind the picture, and `sub0-285` waited for that new run, four
+  requests of 4.8 s in a row, though its lines were there. Safari stops loading after such timeouts.
 - **A segment's lines stay as first answered** (`said-<track>-<n>.txt` in the session's folder, since 2026-12-22). Safari
   keeps the lines it has and adds the ones that differ when it asks for a segment again: after a seek back in S4E12,
   sub0-183 to 190 came again with the download's lines, and the captions and they showed one above the other. Every new
