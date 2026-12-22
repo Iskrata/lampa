@@ -341,6 +341,9 @@ opened (its start and index kept on disk) and its first 60 s made from where it 
 - **Back on a title page from the player**, as when opening it (Lampa fires no new `complite` there): what Play
   would start now, from the place just saved.
 
+An episode or film part-way through needs no warm-up: the remux keeps what it made around where you stopped, for up to
+14 days (since 2026-12-22, server/remux/README.md "Kept for the next time"). A warm-up from Home had 4 s before Play that day.
+
 A warm-up the server refuses (429: two run already) is asked again every 15 s, up to 8 times (since 2026-12-20; before, it
 counted as done for 30 min). The player's own start (compat.js, `now=1`) is never refused: on 2026-12-20 21:05-21:10 it was,
 while warm-ups for later ran.

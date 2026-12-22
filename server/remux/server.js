@@ -38,7 +38,8 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const media = require('./media');
-const { Session } = require('./session');
+const { Session, live, cutting } = require('./session');
+const shelf = require('./shelf');
 const startup = require('./startup');
 const source = require('./source');
 const cfg = require('./config');
@@ -279,7 +280,7 @@ async function handle(req, res) {
     if (hash === 'remove') {
         const h = url.searchParams.get('hash') || '';
         // ffmpeg stops, the segments stay: a reopen (the next start, a switch back to this release) plays the ones
-        // made and warmed instead of making them again; the idle sweep below forgets them after IDLE_DROP_MS.
+        // made and warmed instead of making them again; where the player was stays for days (shelf.js).
         // Closing here deleted the folder, so every reopen remade them (2026-12-18, Harry Potter 2160p: segments
         // 127-141 made again at 19:27:23 and 19:29:07 after each close)
         for (const p of forHash(h)) p.then(s => s.stop(), () => {});
@@ -307,6 +308,7 @@ async function handle(req, res) {
         if (other) return send(res, 409, `another film: this video is ${other}`);
         // languages the file has no subtitles in wait a little for OpenSubtitles: the master lists them or not
         await Promise.all([s.init(), s.ready()]);   // ready before the player asks for it
+        s.newPlayer();
         send(res, 200, master(s), TYPES.m3u8);
         // its file list at once the next time Lampa adds it (torrserver.js keep)
         keep(hash).catch(e => console.error('keep:', e.message));
@@ -356,7 +358,7 @@ async function handle(req, res) {
     return send(res, 404, 'not found');
 }
 
-// stop ffmpeg for files nobody is watching; forget them (and their segments) after a while
+// stop ffmpeg for files nobody is watching; forget them after a while (their folder: shelf.js)
 setInterval(() => {
     for (const [key, p] of sessions) p.then(s => {
         const idle = Date.now() - s.used;
@@ -368,49 +370,24 @@ setInterval(() => {
 // The segments made before a restart (a deploy) stay, so a player is served from disk across it: on 2026-10-24
 // a deploy at 14:17:48 wiped them, the next process had to read the torrent again (79 s for seg137, the torrent
 // at 0 MB/s), and the TV on AirPlay asked four times, 5 s each, and stopped. They are kept in a folder per
-// version of the code that cuts them (its files' hash: a change to how segments are cut would mix two kinds), so
-// a new process never deletes a folder the one handing over to it still writes into. A session (or a version's
-// folder) not used for IDLE_DROP_MS is deleted as it would have been, and so are leftovers of the layout before
-// version folders. A segment is written whole (renamed from .tmp), so a killed run leaves no half segment; a
-// .tmp is deleted only once a minute old (the other process may be writing it).
+// version of the code that cuts them (its hash: a change to how segments are cut would mix two kinds), so a new
+// process never deletes a folder the one handing over to it still writes into. Idle ones are cut down to where the
+// player was and kept for days (shelf.js). A segment is written whole (renamed from .tmp), so a killed run leaves no
+// half segment.
 let cacheDir;
 function keepCache() {
-    const code = ['session.js', 'media.js', 'mp4.js', 'mp4index.js', 'mkv.js']
+    const code = cutting() + ['media.js', 'mp4.js', 'mp4index.js', 'mkv.js']
         .map(f => fs.readFileSync(path.join(__dirname, f))).join('');
     const version = require('crypto').createHash('sha256').update(code).digest('hex').slice(0, 16);
     cacheDir = path.join(cfg.cache, version);
     fs.mkdirSync(cacheDir, { recursive: true });
-    const newest = dir => {
-        let t = fs.statSync(dir).mtimeMs;
-        for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
-            const f = path.join(dir, d.name);
-            t = Math.max(t, d.isDirectory() ? newest(f) : fs.statSync(f).mtimeMs);
-        }
-        return t;
-    };
-    const stale = dir => Date.now() - newest(dir) > IDLE_DROP_MS;
-    let kept = 0;
-    for (const d of fs.readdirSync(cfg.cache, { withFileTypes: true })) {
-        const f = path.join(cfg.cache, d.name);
-        try {
-            if (!d.isDirectory()) { if (d.name === 'VERSION') fs.rmSync(f, { force: true }); continue; }
-            if (f === cacheDir) continue;
-            if (stale(f)) fs.rmSync(f, { recursive: true, force: true });
-        } catch (e) { console.error(`cache ${d.name}: ${e.message}`); }
-    }
-    for (const d of fs.readdirSync(cacheDir, { withFileTypes: true })) {
-        if (!d.isDirectory()) continue;
-        const dir = path.join(cacheDir, d.name);
-        try {
-            if (stale(dir)) { fs.rmSync(dir, { recursive: true, force: true }); continue; }
-            for (const f of fs.readdirSync(dir)) {
-                const tmp = path.join(dir, f);
-                if (f.endsWith('.tmp') && Date.now() - fs.statSync(tmp).mtimeMs > 60000) fs.rmSync(tmp, { force: true });
-            }
-            kept++;
-        } catch (e) { console.error(`cache ${d.name}: ${e.message}`); }
-    }
-    console.log(`cache: ${kept} session(s) kept from before (segment code ${version})`);
+    sweep();
+    setInterval(sweep, 10 * 60e3).unref();
+    console.log(`cache: ${fs.readdirSync(cacheDir).length} file(s) kept from before (segment code ${version})`);
+}
+function sweep() {
+    if (draining) return;   // the other install's now
+    try { shelf.sweep(cfg.cache, cacheDir, live); } catch (e) { console.error('cache sweep:', e.message); }
 }
 
 // a failed request or a file that won't delete must not stop the service
@@ -433,6 +410,7 @@ if (!active) {
     return;
 }
 
+let draining = false;
 keepCache();
 // The background work (downloads, TorrServer's list) is one process's: while the other install still listens
 // (a deploy just started this one, the other hands over), it stays there; then this one reads the state the
@@ -467,7 +445,6 @@ function peerListens() {
 })();
 
 const waiting = new Set();   // responses not started yet (most wait for ffmpeg to write a segment)
-let draining = false;
 const server = http.createServer((req, res) => {
     // handing over: Caddy's connections close after each answer, so its next request opens one to the other install
     if (draining) res.setHeader('Connection', 'close');

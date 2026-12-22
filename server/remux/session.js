@@ -38,9 +38,10 @@ const TRANSLATE_WAIT_MS = 6000, PUMP_MS = 3000, URGENT = 12, SOON_S = 60;
 const MISFITS = 2;
 // torrents whose files carry TV captions (ALL CAPS): the next episode fetches better subtitles right away
 const shouty = new Set();
-// dir -> the Session using it: a player closed and opened again within close()'s 3 s gets a new Session on the
-// same folder, which the old one must not delete (2026-11-04 21:00: S3E4 reopened 2 s after /gst/remove, its
-// segments went missing and every request got 500 ENOENT)
+// how often the player's place is written down at most (place)
+const PLACE_MS = 5000;
+// dir -> the Session using it: a folder in use is never cut down or deleted (shelf.js; 2026-11-04 21:00: S3E4 reopened
+// 2 s after /gst/remove, its segments went missing and every request got 500 ENOENT)
 const live = new Map();
 
 class Session {
@@ -82,6 +83,18 @@ class Session {
         this.fitted = -40;   // caption lines at the last fit (the first at 20)
         this.checked = false;
         fs.mkdirSync(dir, { recursive: true });
+        // played before (shelf.js): the lines its runs wrote are placed by the file's delay (readCues)
+        try { const p = JSON.parse(fs.readFileSync(path.join(dir, 'place.json'), 'utf8')); if (p.delay != null) this.delay = p.delay; } catch (e) { /* new */ }
+    }
+
+    // where the player is, for what is kept once nobody plays it (shelf.js)
+    place(now) {
+        const at = `${this.lastReq} ${this.delay}`;
+        if (this.placed === at || (!now && Date.now() - (this.placedAt || 0) < PLACE_MS)) return;
+        this.placed = at;
+        this.placedAt = Date.now();
+        try { fs.writeFileSync(path.join(this.dir, 'place.json'), JSON.stringify({ n: this.lastReq, last: this.m.bounds.length - 2, delay: this.delay })); }
+        catch (e) { /* the next request */ }
     }
 
     file(n) { return path.join(this.dir, `seg${n}.m4s`); }
@@ -113,7 +126,9 @@ class Session {
         this.used = Date.now();
         this.lastReq = n;
         this.prune();
-        if (this.has(n)) { this.flow(); this.fill(); return this.file(n); }
+        this.place();
+        // (wrote: the start a player waits for is there, startup.js. One kept from another day has no run writing it)
+        if (this.has(n)) { this.wrote = true; this.flow(); this.fill(); return this.file(n); }
         // the other process's ffmpeg is making it (a handover): wait for its file, start our own run only if
         // that run ends or stops short of n
         if (this.peerMakes(n)) {
@@ -242,6 +257,7 @@ class Session {
         const j = this.job;
         if (j && !j.ended) { j.killed = true; j.proc.kill(); this.filled.delete(j.start); }
         this.job = null;
+        if (this.placedAt) this.place(true);
         clearInterval(this.beating);
         this.beat();
     }
@@ -287,12 +303,12 @@ class Session {
         if (fs.existsSync(f)) return this.notify();
         const tmp = `${f}.${process.pid}.tmp`;
         fs.writeFileSync(tmp, buf);
-        this.place(tmp, f, 0);
+        this.rename(tmp, f, 0);
     }
 
     // rename the finished .tmp into place; while something holds the folder's file (an antivirus scan of the
     // new .tmp), try again a few times over about 3 s instead of losing the segment
-    place(tmp, f, tries) {
+    rename(tmp, f, tries) {
         try {
             fs.renameSync(tmp, f);
             this.notify();
@@ -301,7 +317,7 @@ class Session {
                 if (!fs.existsSync(f)) console.error(`${this.m.hash.slice(0, 8)}:${this.m.index} ${path.basename(f)}: ${e.code} after ${tries + 1} tries`);
                 return fs.rm(tmp, { force: true }, () => {});
             }
-            setTimeout(() => this.place(tmp, f, tries + 1), 100 << tries);
+            setTimeout(() => this.rename(tmp, f, tries + 1), 100 << tries);
         }
     }
 
@@ -401,8 +417,15 @@ class Session {
 
     // WebVTT for one track, segment n: the cues that overlap it. The file's own wait until the video is past
     // this segment, so ffmpeg has written them (subtitle packets are muxed alongside the video).
+    //
+    // Asked for again it is the same answer, whatever is known better by then: Safari keeps the lines it has and adds
+    // the ones that differ. On 2026-12-22 a seek back got OpenSubtitles' lines where the TV captions had come before
+    // (S4E12, sub0-183 to 190), and both showed, one above the other; each new fit moves lines too. In the
+    // folder, so a restart answers the same; a new player starts afresh (newPlayer).
     async subtitle(id, n) {
         this.used = Date.now();
+        const said = path.join(this.dir, `said-${id}-${n}.txt`);
+        try { return fs.readFileSync(said, 'utf8'); } catch (e) { /* the first time */ }
         const from = this.m.bounds[n], to = this.m.bounds[n + 1];
         // only the running ffmpeg writes them: none, or one from a later segment (a seek), never will
         const passed = () => { const j = this.job; return !j || n < j.start || j.cur > n || j.ended; };
@@ -420,7 +443,19 @@ class Session {
         const cues = (await this.allCues(id, SIDECAR_WAIT_MS, from, to)).filter(c => c.end > from && c.start < to)
             .map(c => ({ start: Math.max(c.start, from), end: Math.min(c.end, to), text: c.text }))
             .filter(c => c.end - c.start > 0.05);
-        return 'WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n' + vtt(cues);
+        const text = 'WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n' + vtt(cues);
+        // not one with lines still to come: ffmpeg not past it yet, nothing known, lines not translated yet
+        const mt = /^(?:mt|os)([a-z]{2})$/.exec(id), b = mt && this.canTranslate(mt[1]) && (id.startsWith('mt') || this.osOff(mt[1])) && this.translator(mt[1]);
+        const more = !cues.length || (own && this.m.subs[+own[1]].sidecar == null && !passed()) ||
+            (b && this.englishRef().some(c => c.end > from && c.start < to && b.pending(c.text)));
+        if (!more) try { fs.writeFileSync(said, text, { flag: 'wx' }); }
+        catch (e) { if (e.code === 'EEXIST') try { return fs.readFileSync(said, 'utf8'); } catch (e2) { /* this one */ } }
+        return text;
+    }
+
+    // a player asked for the master: it has no lines yet, so it gets the best ones known
+    newPlayer() {
+        try { for (const f of fs.readdirSync(this.dir)) if (f.startsWith('said-')) fs.rmSync(path.join(this.dir, f), { force: true }); } catch (e) { /* none */ }
     }
 
     // WebVTT for one whole track, as far as it is known: for a player given subtitles as a file instead of in
@@ -441,7 +476,13 @@ class Session {
         if (own) {
             const k = +own[1];
             this.readCues(k);
-            if (k === 0 && this.english) this.checkCaptions();
+            if (k === 0 && this.english) {
+                this.checkCaptions();
+                // the better lines are on their way and there is enough to fit them by (an episode gone on with has
+                // its captions on disk): waited for, or its first lines would be the captions
+                if (ms && this.fetched && !this.better && this.cues[0].size >= 20)
+                    await Promise.race([this.fetched, new Promise(r => setTimeout(r, ms).unref())]);
+            }
             all = k === 0 && this.english && this.better ? this.better : [...this.cues[k].values()];
         } else if (id === 'osen') {
             await this.fetched;
@@ -652,22 +693,19 @@ class Session {
         }
     }
 
-    // On Windows a killed ffmpeg holds its files open for a moment: delete a little later, and retry once
+    // forgotten: its folder stays, cut down to where the player was (shelf.js)
     close() {
         this.closed = true;
         this.stop();
-        // (/gst/remove) requests waiting for its segments get an answer now, not after WAIT_MS
+        // requests waiting for its segments get an answer now, not after WAIT_MS
         for (const w of this.waiters) { clearTimeout(w.timer); w.reject(new Error('closed')); }
         this.waiters = [];
         if (live.get(this.dir) === this) live.delete(this.dir);
-        const rm = retry => setTimeout(() => {
-            if (live.has(this.dir)) return;   // a new session took the folder over
-            try { fs.rmSync(this.dir, { recursive: true, force: true }); }
-            catch (e) { if (retry) rm(false); else console.error(`could not delete ${this.dir}: ${e.message}`); }
-        }, 3000);
-        rm(true);
     }
 }
+
+// the code here that decides what is in a segment (server.js keepCache: segments cut by other code don't mix)
+const cutting = () => ['init', 'start', 'fragment', 'index', 'write'].map(k => String(Session.prototype[k])).join('\n') + SLACK_S;
 
 // "[hh:]mm:ss.mmm" in seconds, each field with its own sign as ffmpeg writes times before 0 ("00:-1.-700")
 function vttSec(t) {
@@ -684,4 +722,4 @@ function vttTime(t) {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${s.toFixed(3).padStart(6, '0')}`;
 }
 
-module.exports = { Session };
+module.exports = { Session, live, cutting };

@@ -132,16 +132,36 @@ listens), lets the segments being sent finish, stops ffmpeg and exits in about 0
 - **The next process starts from the request,** with the segments made before. It rebuilds the session from the
   first segment asked for (the probe and index are kept on disk, `REMUX_SOURCES`), and the title id in the path
   brings OpenSubtitles back too (below).
-- **The cache is kept** in a folder per version of the code that cuts segments (`<cache>/<hash of session.js,
-  media.js, mp4.js, mp4index.js, mkv.js>/`): two kinds of segment never mix, and a new process never deletes a
+- **The cache is kept** in a folder per version of the code that cuts segments (`<cache>/<hash of media.js,
+  mp4.js, mp4index.js, mkv.js and the methods of session.js that cut: `cutting`>/`; all of session.js until 2026-12-22, so
+  a change to subtitles there threw the segments away too): two kinds of segment never mix, and a new process never deletes a
   folder the old one still writes into (until 2026-11-02 a changed hash emptied the whole cache at start). A
-  segment is written whole (`.tmp`, then renamed); `.tmp` files over a minute old, sessions unused for 2 h and
-  other versions' folders unused for 2 h are deleted at start. Until 2026-10-26 a restart emptied the cache: on
+  segment is written whole (`.tmp`, then renamed); other versions' folders unused for 2 h are deleted (every
+  10 min; only at start until 2026-12-22, which left 3 GB there for two days). Until 2026-10-26 a restart emptied the cache: on
   2026-10-24 a deploy at 14:17:48 (EEST) did, the next process read seg137 from the torrent again in 79 s, and the
   TV on AirPlay, which gives up on a request after 5 s (four tries in `access-public.log`), stopped.
-- **Idle sessions:** ffmpeg stops after 60 s without a request or heartbeat; the session and its segments go
-  after 2 h (10 min until 2026-10-26). A TV on AirPlay asks for nothing while paused, and the phone that sent
+- **Idle sessions:** ffmpeg stops after 60 s without a request or heartbeat; the session is forgotten
+  after 2 h (10 min until 2026-10-26) and its folder cut down (below). A TV on AirPlay asks for nothing while paused, and the phone that sent
   it may be locked, so with 10 min a longer pause came back to a torrent read from scratch, past the TV's 5 s.
+
+### Kept for the next time (`shelf.js`)
+
+Until 2026-12-22 a folder unused for 2 h was deleted. Desperate Housewives S4E12 was paused at 1055.8 s on 12-21 (09:08 UTC)
+with the video after it made. Going on with it the next day started from nothing: the app opened 13:29:27 UTC and loaded
+again for another profile at :38, its warm-up was asked at :46, Play came at :50, segment 183 was written at about 13:30:05
+(2 of 55 peers, 0.4 MB/s) and the picture moved at :08, 18 s after Play. A warm-up that starts when the app opens can't be
+done by then on a cold torrent. So an idle folder now keeps what a resume needs:
+- the segments from 40 before the player's last request (it runs ahead of the picture by the player's buffer) to 20 after,
+  the init segment and the subtitle lines. The place is in `place.json` (`Session.place`), with the file's delay, which
+  places the subtitle lines. Played to its end: all of it goes.
+- for 14 days, 15 GB in all, and only while the disk has 30 GB free: past any of these the oldest go first.
+- a segment served from disk counts as the start being there (`Startup.pct` 100): before, only a run of its own did, and
+  Safari would have waited for one.
+Warm-ups for titles not played in the end are kept the same way. Changing how segments are cut still drops everything.
+
+Checked 2026-12-22 on the Mac with a stub TorrServer and a generated 10 min film: 12 segments played from 4:10, the service
+stopped, the cache made 22 h old, then opened at 4:15 with the torrent answering after 20 s. The start was ready after
+20.1 s before the change, 0.03 s after, with 21 segments kept. The limits were checked on made-up folders.
 
 **Handover tested 2026-11-02 on the Mac** against ruby's TorrServer: Caddy 2.11.7 with the two-port route, two
 processes of this code, Big Buck Bunny (file 2) fetched at playing pace with 30 s buffered. Handover at 47.6 s:
@@ -170,6 +190,7 @@ The waiting segment 27 was handed on. Caddy answered the player's retry with it 
 | `startup.js` | how far a file is from playing, for the loading card (below, "Loading progress") |
 | `download.js` | a file made into one MP4 to keep (below, "Downloads") |
 | `torrserver.js` | what the service asks TorrServer besides the stream (a torrent's files, drop) |
+| `shelf.js` | what stays on disk of a file nobody plays any more ("Kept for the next time") |
 | `source.js` | the file's bytes for ffmpeg and ffprobe (`/gst/src/`), from disk where an earlier open read them (below, "Opening a file again") |
 | `pick.js` / `releases.js` | which release to play (`/gst/pick`), and what played or failed (below, "Picking a release") |
 
@@ -787,6 +808,12 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
     S1E12 DVD rip median 0.32 s, 90 % within 1.0 s; S1E13 DVD rip median 0.38 s, 90 % within 1.2 s (DVD
     subtitles reword lines, and part of that is the measurement's own noise). End to end through the service
     (test file, ALL CAPS lines, a stand-in download in mixed case shifted 3 s): 45 anchors, shift -2.9 s.
+- **A segment's lines stay as first answered** (`said-<track>-<n>.txt` in the session's folder, since 2026-12-22). Safari
+  keeps the lines it has and adds the ones that differ when it asks for a segment again: after a seek back in S4E12,
+  sub0-183 to 190 came again with the download's lines, and the captions and they showed one above the other. Every new
+  fit moves lines too. A new player (a master request) starts afresh with the best lines known. Not kept: an answer with
+  no lines, or with some still to come (ffmpeg not past it, not translated yet). When the captions are already on disk
+  (a resume), the first answer waits up to 4 s for the download, so it isn't captions first.
 - With no captions to line up with, a hash match is used as it is, and otherwise the best guess as it is. That
   guess is often far off: another release's timing ("Subtitle files in the torrent" below: 108 s by 40 min).
   Lining it up with the speech in the audio instead was tried on 2026-10-24 and doesn't work with a loudness
