@@ -18,7 +18,9 @@ const cfg = require('./config');
 // How far ahead of the player: AHEAD segments always, and the rest of the file (up to FAR_BYTES, about an episode or
 // most of a film) while the disk keeps FAR_FREE and no player of another torrent waits for data. Asked for by the
 // user, 2026-12-20: a thin torrent is faster than the video at times and slower at others (363e31e3, Desperate
-// Housewives S04, 0.2 to 9 MB/s for ~1 needed), so what it sends in the good minutes carries it over the bad ones
+// Housewives S04, 0.2 to 9 MB/s for ~1 needed), so what it sends in the good minutes carries it over the bad ones.
+// As much stays behind the player (BEHIND segments always), so a skip back is served from disk: on 2026-12-22 Safari asked
+// for a segment 53 back, deleted by then, and gave up after 9.5 s of a new run
 const FAR_BYTES = 8e9, FAR_FREE = 25e9, FAR_CHECK_MS = 5000;
 const AHEAD = 30, BEHIND = 40, WAIT_MS = 90000, JUMP = 6, SLACK_S = 0.05;
 // Handover (README "Restarts"): a process handing over to the next one (a deploy) keeps its ffmpeg runs going
@@ -171,6 +173,11 @@ class Session {
     ahead() {
         if (this.draining) return DRAIN_AHEAD;
         if (swarm.othersWait(this.m.hash.toLowerCase())) return AHEAD;
+        return Math.max(AHEAD, this.room());
+    }
+
+    // how many segments FAR_BYTES are, 0 while the disk has under FAR_FREE
+    room() {
         if (Date.now() - (this.farAt || 0) > FAR_CHECK_MS) {
             this.farAt = Date.now();
             let free = 0;
@@ -178,7 +185,7 @@ class Session {
             const b = this.m.bounds, each = this.m.bandwidth / 8 * b[b.length - 1] / (b.length - 1);
             this.far = free > FAR_FREE && each > 0 ? Math.floor(FAR_BYTES / each) : 0;
         }
-        return Math.max(AHEAD, this.far);
+        return this.far;
     }
 
     // the first segment from the player's place on that isn't made (past the last one: all of them are)
@@ -337,10 +344,11 @@ class Session {
         let names;
         // the folder is gone (deleted by hand, or by the other install): made again, or every segment fails
         try { names = fs.readdirSync(this.dir); } catch (e) { fs.mkdirSync(this.dir, { recursive: true }); return; }
+        const first = this.lastReq - Math.max(BEHIND, this.room());
         for (const f of names) {
             const m = /^seg(\d+)\.m4s$/.exec(f);
             // (a segment being sent right now can't be deleted on Windows: the next prune gets it)
-            if (m && +m[1] < this.lastReq - BEHIND) try { fs.rmSync(path.join(this.dir, f), { force: true }); } catch (e) { /* next time */ }
+            if (m && +m[1] < first) try { fs.rmSync(path.join(this.dir, f), { force: true }); } catch (e) { /* next time */ }
         }
     }
 

@@ -53,6 +53,8 @@
     // later: see ask)
     function title(card, r, later) {
         if (!card || !card.id || !url() || !rubyPlay.on()) return;
+        // "Who's watching?" open: another profile's titles may be wanted (then the page loads again)
+        if (window.rubyProfiles && rubyProfiles.picking()) return setTimeout(function () { title(card, r, later); }, 1000);
         var go = function (r) {
             var target = isShow(card) ? { season: r.season, episode: r.episode } : null;
             // where Lampa will resume: its saved time (the percent of its own idea of the length landed a segment late:

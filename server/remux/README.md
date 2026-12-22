@@ -144,6 +144,11 @@ listens), lets the segments being sent finish, stops ffmpeg and exits in about 0
   after 2 h (10 min until 2026-10-26) and its folder cut down (below). A TV on AirPlay asks for nothing while paused, and the phone that sent
   it may be locked, so with 10 min a longer pause came back to a torrent read from scratch, past the TV's 5 s.
 
+**While someone watches,** what they have seen stays too, up to 8 GB behind the player (an episode, most of a film) while the disk
+has 25 GB free, else 40 segments; until 2026-12-22 always 40, about 4 minutes. That day Safari asked for a segment 53 back and gave
+up after 9.5 s of a new run. Checked with a stub TorrServer: from segment 99 back to 5 in 8 ms with nothing read from the
+torrent; before, a new run read 7.5 MB. It is trimmed once idle (next).
+
 ### Kept for the next time (`shelf.js`)
 
 Until 2026-12-22 a folder unused for 2 h was deleted. Desperate Housewives S4E12 was paused at 1055.8 s on 12-21 (09:08 UTC)
@@ -404,6 +409,12 @@ next episode while one plays (desktop/README.md "Warming up").
 - At most 2 at once (429 otherwise; not for a player waiting for its start, `now=1`, or switching, `like=`), one per torrent (409). A file whose same segments were warmed in the last
   30 min answers at once (`again`), if they are still on disk (a player may have played past them and pruned
   them, or closed the session).
+- **A warm-up for later gives way** (since 2026-12-22): while a player waits for its start (`now=1`) or for a segment of
+  another file, it stops its ffmpeg and carries on after, at most 60 s in all ("gave way" in the log line). One whose own
+  file a player waits for or plays goes on: its run is the player's too.
+- **A page's warm-up (`link=`) ends when that page goes** (since 2026-12-22): the app remembers the last profile, so it opened
+  on one, asked for its film in 4K, and was switched to another 11 s later. The page's request ended (499) and the warm-up went on
+  for 32 s while the other profile's player waited for its start. Segments made by then stay. The next episode's (`hash=`) goes on.
 - The log has one line per warm-up: `warm b43df67a:255 S2E3 in 64.4 s: file list 0.1 s, open 23.6 s, seg0-4 40.7 s`.
 
 **Measured** 2026-10-26 on the home server. A test copy of this service (port 8098, its own cache and sources)
@@ -434,6 +445,10 @@ the master, init and segments up to 60 s of video, then `/gst/remove`. Breaking 
   open 26.0 s, 60 s of 4K video 87.4 s. Play then reused the warm-up's pick (no `/gst/pick`), had the file list in
   0.3 s and the master in 0.24 s. The video moved 3.4 s after Play; 1.9 s of that was the 4K segment crossing the
   tunnel to the Mac.
+
+**Giving way, measured** 2026-12-22 on the Mac (a stub TorrServer at 400 kB/s per read, the code before and after): in 3 s of
+another player waiting the warm-up read 1.18 MB before, nothing after; in the 5 s after its page left 1.96 MB before,
+nothing after. How much sooner a real start comes wasn't measured.
 
 ### Switching releases (`warm.js` `like=`, `align.js`)
 

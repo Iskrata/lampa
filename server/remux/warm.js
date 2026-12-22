@@ -12,6 +12,10 @@
 // file's start and index, the session and those segments. Play then gets its master at once and the first
 // seconds from disk while the torrent connects again.
 // secs: how much to make (default WARM_S; a player switching releases while it waits asks for less, desktop/swap.js)
+// A warm-up for later gives way (othersWait): while a player waits for its start or a segment it stops reading the
+// torrent, at most GIVE_MS in all. One from a page (link=) ends when that page goes: on 2026-12-22 Home was opened on
+// one profile and switched to another 11 s later, and the first one's film went on for 32 s, in 4K, while a player
+// waited for its start. The segments made by then stay.
 // -> { hash, index, segments: [from, to], took, made, seconds, duration[, at, shift, aligned, pairs] } when done; 404
 // when the file isn't in the torrent. made: ms making the segments this call made (not the file list, the open, or
 // segments already on disk), `seconds` of video: how fast the torrent keeps up now (desktop/upgrade.js). With like=,
@@ -20,11 +24,12 @@
 const cfg = require('./config');
 const { post: torrserver, keep } = require('./torrserver');
 const align = require('./align');
+const swarm = require('./swarm');
 
 // WARM_S: the torrent comes back to Play closed (TorrServer's 30 s idle timeout) and finding peers again took 41 s
 // for the first segment past the warm ones (Breaking Bad S2E3, 2026-10-26, README "Warming up"): 30 s made playback
 // stop for ~11 s at 0:30
-const AT_ONCE = 2, LIST_MS = 60000, WARM_S = 60, AGAIN_MS = 30 * 60000;
+const AT_ONCE = 2, LIST_MS = 60000, WARM_S = 60, AGAIN_MS = 30 * 60000, GIVE_MS = 60000, LOOK_MS = 300;
 const VIDEO = /\.(mkv|mp4|m4v|avi|mov|ts|m2ts|webm|wmv)$/i;
 const running = new Set(), warmed = new Map();   // "<hash>:<file>:<lang>:<seg>" -> when it was warmed
 const sec = ms => (ms / 1000).toFixed(1) + ' s';
@@ -58,7 +63,8 @@ async function fileList(hash) {
 const allowed = l => /^magnet:\?/i.test(l) || l.startsWith(`http://127.0.0.1:${cfg.port}/gst/link?`);
 
 // session(hash, index, lang): server.js's, the one the master and the segments use
-async function warm(q, session) {
+// left(): has the browser that asked gone?
+async function warm(q, session, left = () => false) {
     const t0 = Date.now(), lang = q.get('lang') === 'ja' ? 'ja' : 'en';
     let hash = (q.get('hash') || '').toLowerCase(), index = q.get('index') || '';
     const link = q.get('link') || '';
@@ -77,6 +83,19 @@ async function warm(q, session) {
     const key = hash || link;
     if (running.has(key)) throw fail(409, 'already warming');
     running.add(key);
+    const now = !!(like || q.get('now')), gone = () => !now && !!link && left();
+    let started = () => {}, gave = 0;
+    // a player has this very file: its run is the player's too, never left
+    const played = s => Date.now() - (s.askedAt || 0) < 60000 || swarm.waitsFor(hash, index);
+    const giveWay = s => gave < GIVE_MS && !played(s) && swarm.othersWait(hash, index);
+    // resolves 'leave' when the segment being made for later has to be left (someone waits, or the page is gone)
+    const interrupted = (s, until) => new Promise(done => {
+        const t = setInterval(() => {
+            if (!until.over && !gone() && !giveWay(s)) return;
+            clearInterval(t);
+            done('leave');
+        }, LOOK_MS);
+    });
     try {
         if (!hash) {
             const t = await torrserver('/torrents', { action: 'add', link, title: q.get('title') || '', save_to_db: false });
@@ -89,6 +108,7 @@ async function warm(q, session) {
             if (!f) throw fail(404, season ? `S${season}E${episode} isn't in it` : 'no video in it');
             index = String(f.id);
         }
+        if (q.get('now')) started = swarm.starting(hash, index);
         const s = await session(hash, index, lang), opened = Date.now();
         await s.init();
         const pct = Math.min(Math.max(+q.get('pct') || 0, 0), 99), b = s.m.bounds;
@@ -97,7 +117,22 @@ async function warm(q, session) {
         const make = async (n1, n2) => {
             for (let n = n1; n <= n2; n++) {
                 const had = s.has(n), t1 = mine = Date.now();
-                await s.segment(n);
+                if (now || had) await s.segment(n);
+                else for (;;) {
+                    if (gone()) throw fail(499, 'the page that asked is gone');
+                    if (giveWay(s)) {
+                        const t = Date.now();
+                        await new Promise(r => setTimeout(r, LOOK_MS));
+                        gave += Date.now() - t;
+                        continue;
+                    }
+                    mine = Date.now();
+                    const until = { over: false }, seg = s.segment(n);
+                    seg.catch(() => {});
+                    try { await Promise.race([seg, interrupted(s, until)]); } finally { until.over = true; }
+                    if (s.has(n)) break;
+                    if (!played(s)) s.stop();
+                }
                 if (!had) { made += Date.now() - t1; madeS += b[n + 1] - b[n]; }
             }
         };
@@ -130,9 +165,13 @@ async function warm(q, session) {
         console.log(`warm ${hash.slice(0, 8)}:${index}${season ? ` S${season}E${episode}` : ''} in ${sec(Date.now() - t0)}: file list ${sec(listed - t0)}, ` +
             `open ${sec(opened - listed)}${took.kept ? ' (kept from an earlier open)' : ''}, seg${from}-${to} ${sec(Date.now() - opened)}` +
             (fit ? `, ${like[1].slice(0, 8)}:${like[2]} at ${(+q.get('at') || 0).toFixed(1)} s is ${at.toFixed(1)} s here (${fit.how}${fit.pairs ? `, ${fit.pairs} lines` : ''})` : '') +
-            (madeS ? `; made ${madeS.toFixed(0)} s of video in ${sec(made)}` : ''));
+            (gave ? `; gave way ${sec(gave)}` : '') + (madeS ? `; made ${madeS.toFixed(0)} s of video in ${sec(made)}` : ''));
         return { hash, index, segments: [from, to], took: Date.now() - t0, made, ...facts() };
+    } catch (e) {
+        if (e.status === 499) console.log(`warm ${hash.slice(0, 8)}:${index} left after ${sec(Date.now() - t0)}: ${e.message}`);
+        throw e;
     } finally {
+        started();
         running.delete(key);
     }
 }

@@ -109,15 +109,16 @@ const watched = new Map();
 // call when a request starts waiting on the torrent's data; returns the function to call when it's done: 'served', or
 // 'gaveup' when the player hung up on a segment before it came (gaveUpAt, until a segment is served): an AirPlay TV
 // asks four times, 5 s each, then for nothing more, so nobody waited and nothing looked slow (README "Dead swarms")
-function waiting(hash, reading) {
+// file: the torrent's file it is for, when known
+function waiting(hash, reading, file) {
     const now = Date.now();
     let w = watched.get(hash);
-    if (!w) watched.set(hash, w = { waits: new Set(), since: now, idleAt: 0, bytes: -1, grewAt: now, gaveUpAt: 0 });
+    if (!w) watched.set(hash, w = { waits: new Map(), since: now, idleAt: 0, bytes: -1, grewAt: now, gaveUpAt: 0 });
     // a player retrying (hls.js gives up on a segment and asks again) keeps the wait going
     // (TorrServer's byte count starts again at 0 when a torrent closed for being idle is added again)
     if (!w.waits.size && w.idleAt && now - w.idleAt > GAP_MS) { w.since = now; w.grewAt = now; w.bytes = -1; }
     const me = reading || (() => true);
-    w.waits.add(me);
+    w.waits.set(me, file);
     let ended = false;
     return how => { if (ended) return; ended = true; if (how) w.gaveUpAt = how === 'gaveup' ? Date.now() : 0; w.waits.delete(me); if (!w.waits.size) w.idleAt = Date.now(); };
 }
@@ -130,9 +131,25 @@ function progress(hash) {
 }
 
 // is a player of another torrent waiting for data? (session.js: reading far ahead gives way to it)
-function othersWait(hash) {
-    for (const [h, w] of watched) if (h !== hash && w.waits.size) return true;
+// file: ... or of another file of this one (warm.js: a warm-up gives way to it)
+function othersWait(hash, file) {
+    const other = (h, f) => h !== hash || (file != null && f != null && String(f) !== String(file));
+    for (const s of starts) if (other(s.hash, s.file)) return true;
+    for (const [h, w] of watched) for (const f of w.waits.values()) if (other(h, f)) return true;
     return false;
+}
+// is a player waiting for data of this very file?
+function waitsFor(hash, file) {
+    const w = watched.get(hash);
+    return [...starts].some(s => s.hash === hash && String(s.file) === String(file)) || (!!w && [...w.waits.values()].some(f => String(f) === String(file)));
+}
+// a player waiting for its start to be made (/gst/warm?now=1): it has no request of its own on the torrent
+// yet, so the heartbeat's `waiting` doesn't count it (desktop/swarm.js goes by that). Returns what ends it
+const starts = new Set();
+function starting(hash, file) {
+    const s = { hash, file };
+    starts.add(s);
+    return () => starts.delete(s);
 }
 
 async function sample() {
@@ -140,7 +157,7 @@ async function sample() {
     for (const [hash, w] of watched) {
         if (!w.waits.size) { if (now - w.idleAt > 10 * 60000) watched.delete(hash); continue; }
         // waiting on this service, not on the torrent: no stall (VisionQuest on 2026-10-20, README "Dead swarms")
-        if (![...w.waits].some(r => r())) { w.grewAt = now; continue; }
+        if (![...w.waits.keys()].some(r => r())) { w.grewAt = now; continue; }
         const t = await torrserver('/torrents', { action: 'get', hash });
         if (!t) continue;
         const bytes = t.bytes_read_useful_data || t.loaded_size || 0;
@@ -177,4 +194,4 @@ async function report(list) {
     return { seeders: s.seeders, dead: deadList() };
 }
 
-module.exports = { waiting, progress, othersWait, state, report, freeze, reload: load };
+module.exports = { waiting, starting, progress, othersWait, waitsFor, state, report, freeze, reload: load };

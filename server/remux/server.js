@@ -196,8 +196,8 @@ function playerLog(req, res) {
 
 // waiting for the torrent's data (the probe, a segment): swarm.js tells a dead swarm by such waits. Only while
 // the player still asks (a closed tab's request isn't waiting) and, for a segment, while ffmpeg reads for it
-async function fed(hash, p, res, reading) {
-    const end = swarms.waiting(hash.toLowerCase(), reading);
+async function fed(hash, p, res, reading, file) {
+    const end = swarms.waiting(hash.toLowerCase(), reading, file);
     // (reading: a segment, the only requests whose giving up counts)
     res.on('close', () => end(reading && 'gaveup'));
     try { const v = await p; end(reading && 'served'); return v; } finally { end(); }
@@ -266,7 +266,7 @@ async function handle(req, res) {
         e => { console.error('pick:', e.message); send(res, e.status || 500, JSON.stringify({ error: e.message }), 'application/json'); });
     if (hash === 'home') return picks.home(url.searchParams.get('tmdb')).then(p => send(res, 200, JSON.stringify(p), 'application/json'),
         e => send(res, e.status || 500, JSON.stringify({ error: e.message }), 'application/json'));
-    if (hash === 'warm') return warms.warm(url.searchParams, session).then(w => send(res, 200, JSON.stringify(w), 'application/json'),
+    if (hash === 'warm') return warms.warm(url.searchParams, session, () => res.destroyed).then(w => send(res, 200, JSON.stringify(w), 'application/json'),
         e => { if (!e.status) console.error('warm:', e.message); send(res, e.status || 500, JSON.stringify({ error: e.message }), 'application/json'); });
     if (hash === 'link') return picks.link(url.searchParams.get('u'), res);
     if (hash === 'jackett') return picks.lampaSearch('/' + parts.slice(1).join('/'), url.search.slice(1), res)
@@ -300,7 +300,7 @@ async function handle(req, res) {
     if (a === 'master.m3u8') {
         const t0 = Date.now(), index = url.searchParams.get('index') || '1', st = startup.begin(hash, index);
         releases.watching(hash, url.searchParams.get('tmdb'), url.searchParams.get('kind'));
-        const s = st.session = await fed(hash, session(hash, index, lang(url.searchParams.get('lang'))), res);
+        const s = st.session = await fed(hash, session(hash, index, lang(url.searchParams.get('lang'))), res, undefined, index);
         const loaded = Date.now();
         await describe(s, hash, url.searchParams.get('tmdb'), url.searchParams.get('kind'));
         // another film of the same name (pick.js sameFilm): the player switches to the next release (desktop/compat.js)
@@ -334,15 +334,15 @@ async function handle(req, res) {
         if (tv) console.log(`${hash.slice(0, 8)}:${s.m.index} AirPlay: a master for the TV, subtitles ${s.pageSub || 'off'}`);
         return send(res, 200, tv || playlist(s, i => `seg${i}.m4s`, 'init.mp4'), TYPES.m3u8);
     }
-    if (b === 'init.mp4') return sendFile(res, await fed(hash, s.init(), res), req.headers.range);
+    if (b === 'init.mp4') return sendFile(res, await fed(hash, s.init(), res, undefined, file), req.headers.range);
     if ((m = /^seg(\d+)\.m4s$/.exec(b))) {
         const t0 = Date.now(), bd = s.m.bounds, secs = (bd[+m[1] + 1] - bd[+m[1]]) || 0;
         let served = false;
         res.on('close', () => { if (!served) releases.paced(hash, s.m.index, +m[1], secs, t0, false); });
         s.askedAt = t0;
-        const file = await fed(hash, s.segment(+m[1]), res, () => s.reading(+m[1]));
+        const made = await fed(hash, s.segment(+m[1]), res, () => s.reading(+m[1]), file);
         if (!res.destroyed) { served = true; releases.paced(hash, s.m.index, +m[1], secs, t0, true); }
-        sendFile(res, file, req.headers.range);
+        sendFile(res, made, req.headers.range);
         nextEpisode(s, hash, lang(l));
         releases.sent(hash, s.m.index, +m[1], secs, Date.now() - t0);
         // the player waited for this one (the first segment, a seek, or the download falling behind)

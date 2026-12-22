@@ -482,6 +482,8 @@
         current: function () { return find(state.current); },
         avatar: avatar,
         switchTo: switchTo,
+        // "Who's watching?" is open: whose page this will be isn't known yet (warm.js)
+        picking: function () { return !!root; },
         log: log,
         picker: function () { picker(false); },
         manage: function () { picker(true); }
