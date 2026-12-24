@@ -389,14 +389,51 @@ function chain(pairs) {
     });
     const ch = [];
     for (let i = tails.length ? tails[tails.length - 1] : -1; i >= 0; i = prev[i]) ch.unshift(out[i]);
-    // runs: consecutive anchors whose shift changes by at most 1.5 s. An edit is a jump between two long runs;
-    // a chance match is a run of one or two
-    const runs = [];
-    ch.forEach((p, i) => {
-        if (i && Math.abs((p.b - p.a) - (ch[i - 1].b - ch[i - 1].a)) <= 1.5) runs[runs.length - 1].push(p);
-        else runs.push([p]);
+    // An edit is a jump between two long runs; a chance match is a run of one or two
+    return [].concat(...runs(ch).filter(r => r.length >= 3));
+}
+
+// consecutive anchors whose shift changes by at most 1.5 s
+function runs(pts) {
+    const out = [];
+    pts.forEach((p, i) => {
+        if (i && Math.abs((p.b - p.a) - (pts[i - 1].b - pts[i - 1].a)) <= 1.5) out[out.length - 1].push(p);
+        else out.push([p]);
     });
-    return [].concat(...runs.filter(r => r.length >= 3));
+    return out;
+}
+
+// Timing anchors without the runs that claim reference lines another shift already explains. A line past the
+// reference read so far has its right place nowhere, so its best match is a chance one, and three in a row made a run:
+// Knives Out's Bulgarian (2026-12-24) went from -0.1 to -892.8 s at 64 min with English up to 50 min, 966 of its
+// 1,822 lines 15 min early until the next fit. Length doesn't tell (neighbouring lines share their pattern: 9 in a row
+// at a wrong speed). What does: the English that run claimed already had its lines, at the shift from before, while
+// after an edit that shift explains few. So from the longest run outwards, a run counts if under COARSE_SHARE of the
+// reference starts it claims (EXPLAIN s from its near end) have a line within 0.5 s at the last good run's shift.
+const EXPLAIN = 30;
+function unexplained(pts, rate, cues, starts) {
+    const rs = runs(pts);
+    if (rs.length < 2) return pts;
+    const lines = cues.map(c => c.start).sort((x, y) => x - y);
+    const good = (from, to, p) => {
+        let n = 0, hit = 0;
+        for (let j = lowerBound(starts, from); j < starts.length && starts[j] <= to; j++) {
+            const t = p.a + (starts[j] - p.b) / rate, k = lowerBound(lines, t - 0.5);
+            n++;
+            if (k < lines.length && lines[k] <= t + 0.5) hit++;
+        }
+        return hit < COARSE_SHARE * n;
+    };
+    const mid = rs.reduce((m, r, i) => (r.length > rs[m].length ? i : m), 0), kept = [rs[mid]];
+    for (let i = mid + 1; i < rs.length; i++) {
+        const r = rs[i], k = kept[kept.length - 1];
+        if (good(r[0].b, Math.max(r[r.length - 1].b, r[0].b + EXPLAIN), k[k.length - 1])) kept.push(r);
+    }
+    for (let i = mid - 1; i >= 0; i--) {
+        const r = rs[i], end = r[r.length - 1].b;
+        if (good(Math.min(r[0].b, end - EXPLAIN), end, kept[0][0])) kept.unshift(r);
+    }
+    return [].concat(...kept);
 }
 
 // the cues moved along the anchors (download time a -> reference time b), `lag` earlier
@@ -438,11 +475,12 @@ function align(cues, ref) {
 const SPEEDS = [1, 25 / 23.976, 23.976 / 25, 1.001, 1 / 1.001], MIN_SHARE = 0.2, MIN_REF = 200;
 function alignTiming(cues, ref, lag = 0) {
     if (!cues.length || !ref.length) return null;
-    let pts = [], rate = 1;
-    for (const s of SPEEDS) { const p = chain(timingPairs(cues, ref, s)); if (p.length > pts.length) { pts = p; rate = s; } }
     // the lines that land among reference lines (within 10 s of one: after a seek the file's own cover pieces)
-    const r = follow(cues, pts, lag, rate), starts = ref.map(c => c.start).sort((x, y) => x - y);
+    const starts = ref.map(c => c.start).sort((x, y) => x - y);
     const among = t => { const j = lowerBound(starts, t - 10); return j < starts.length && starts[j] <= t + 10; };
+    let pts = [], rate = 1;
+    for (const s of SPEEDS) { const p = unexplained(chain(timingPairs(cues, ref, s)), s, cues, starts); if (p.length > pts.length) { pts = p; rate = s; } }
+    const r = follow(cues, pts, lag, rate);
     const span = r.cues ? r.cues.filter(c => among(c.start)).length : 0;
     if (r.cues && pts.length >= MIN_SHARE * span) return r;
     const w = wholeFilm(cues, starts, among);

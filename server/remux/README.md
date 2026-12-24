@@ -94,10 +94,25 @@ WebAppManager`), and it got the video playlist alone: no subtitle request from i
 from Lampa's own page on such a TV is the `Referer`, `https://mediaservices.cdn-apple.com/airplay_webapp/<version>/airplay.html`
 (`server.js` `airplayTv`). It isn't sent to the home address (below): a page on https may not load http. Checked the same
 day with curl-like requests, old and new code side by side on an HDR test file: the LG's request gets the master; Lampa's
-page on an LG, a Mac, `?media=1` and an SDR film get the playlist as before. Not yet checked: that the LG shows them.
+page on an LG, a Mac, `?media=1` and an SDR film get the playlist as before.
+
+**On that LG an HDR film cast from a Mac still seems to get none, and no playlist can change that** (2026-12-24). At
+21:04:47 it got the master, asked for `osbg.m3u8`, and in the 10 s before the user went back to the SDR copy for no
+`osbg-N.vtt`; for SDR copies it asks for lines within 1 s of the first segment. Apple's player (`vendors-hls.bundle.js` of
+airplay_webapp 19.81.10) was run in Chromium with a made-up clip and these playlists, starting at 90 s:
+- `FORCED=YES` and `FORCED=NO` alike: the DEFAULT track is picked and its lines are loaded at once (the segment at the
+  playhead, then from 0 up, as in the TV's requests). `VIDEO-RANGE=PQ`, with the screen's HDR state changing or not:
+  the same.
+- The sender saying "no subtitles" just after the start is the only thing tried that gives what the TV did: the track's
+  playlist loaded, no line. It wins over DEFAULT, AUTOSELECT and FORCED.
+
+So the likely cause (not seen directly: that message isn't in any log) is Safari on the Mac, which plays the video
+playlist alone, has no subtitle track to choose, and says "none". An SDR copy plays from a master, so its subtitles work
+there: the 1080p YTS copy did that evening, in Bulgarian. What is left for HDR: play an SDR copy, or draw the lines
+into the picture (a re-encode).
 The subtitle is the one the page showed when AirPlay started; another picked later needs AirPlay off and on. It is kept in
-the session's `place.json` across a restart (10 min): that evening the LG asked 10 s after a deploy and got a master with
-none turned on. Checked: with the service restarted between the page's `.vtt` and the TV's request, the TV gets the
+the session's `place.json` across a restart (10 min), or a TV asking just after a deploy gets a master with none turned
+on (found with a test request 10 s after one, not seen from a TV). Checked: with the service restarted between the page's `.vtt` and the TV's request, the TV gets the
 page's subtitle turned on (before: none).
 
 ## An AirPlay TV at home: the home address
@@ -963,6 +978,15 @@ followed from anchor to anchor. From 20 English lines, again every 40 more (abou
     was, 99-201 s. With only pieces of the English (the first 3 min and 60-63 min, as after a seek): 94
     anchors, median 0.013 s at 60-63 min.
   - The Russian for DKS is timed to a SPLiCE-like copy already: against SPLiCE's English, shift -0.3 s.
+- **Lines past the English read so far (2026-12-24).** Knives Out's Bulgarian jumped from -0.1 to -892.8 s (service log
+  18:57:12 UTC): three lines past the English read so far matched an earlier scene by chance, and 966 of 1,822 lines
+  went 15 min early until the next fit. A run at a new shift now counts only if the shift from before doesn't already
+  explain the English it claims (`opensubs.js` `unexplained`). Measured on that film's Bulgarian against its complete
+  English, a fit at every count from 60 to 2,267 lines: fits with more than 15 lines misplaced 21 -> 0. With The
+  Odyssey's four jumps put into the English: 18 -> 7, the 7 being the first 5:30 cut just reached (16-20 lines, the
+  same before and after). English in two pieces, as after a seek past a cut: 24 of 24 right. Its
+  pauses shuffled (a stand-in for another film): 10 of 12 refused, as before; the 2 are the whole-film method above at
+  0.40-0.41 with 250 English lines.
   - **End to end** through the service (local, TorrServer on the home server, that file with `tmdb=1368337`,
     segments and both tracks asked for in order to 14 min): the Bulgarian lined up at 20, 61, 101, 141, 182 and
     223 English lines with 17 to 217 anchors, shift 0.1 s (0.08 s more than against the extracted srt: the session

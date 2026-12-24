@@ -91,8 +91,8 @@ class Session {
         try {
             const file = path.join(dir, 'place.json'), p = JSON.parse(fs.readFileSync(file, 'utf8'));
             if (p.delay != null) this.delay = p.delay;
-            // the subtitle the page shows, for a TV that asks just after a restart (server.js tvMaster): on 2026-12-24 an LG
-            // asked 10 s after a deploy and got none. Not one from an earlier evening: subtitles may be off now
+            // the subtitle the page shows, for a TV that asks just after a restart (server.js tvMaster): it got none then
+            // (found with a test request, 2026-12-24). Not one from an earlier evening: subtitles may be off now
             if (p.sub && Date.now() - fs.statSync(file).mtimeMs < SUB_KEPT_MS) this.pageSub = p.sub;
         } catch (e) { /* new */ }
     }
