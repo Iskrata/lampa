@@ -42,6 +42,8 @@ const MISFITS = 2;
 const shouty = new Set();
 // how often the player's place is written down at most (place)
 const PLACE_MS = 5000;
+const SUB_KEPT_MS = 10 * 60e3;   // the page's subtitle, across a restart (constructor)
+
 // dir -> the Session using it: a folder in use is never cut down or deleted (shelf.js; 2026-11-04 21:00: S3E4 reopened
 // 2 s after /gst/remove, its segments went missing and every request got 500 ENOENT)
 const live = new Map();
@@ -86,16 +88,22 @@ class Session {
         this.checked = false;
         fs.mkdirSync(dir, { recursive: true });
         // played before (shelf.js): the lines its runs wrote are placed by the file's delay (readCues)
-        try { const p = JSON.parse(fs.readFileSync(path.join(dir, 'place.json'), 'utf8')); if (p.delay != null) this.delay = p.delay; } catch (e) { /* new */ }
+        try {
+            const file = path.join(dir, 'place.json'), p = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (p.delay != null) this.delay = p.delay;
+            // the subtitle the page shows, for a TV that asks just after a restart (server.js tvMaster): on 2026-12-24 an LG
+            // asked 10 s after a deploy and got none. Not one from an earlier evening: subtitles may be off now
+            if (p.sub && Date.now() - fs.statSync(file).mtimeMs < SUB_KEPT_MS) this.pageSub = p.sub;
+        } catch (e) { /* new */ }
     }
 
     // where the player is, for what is kept once nobody plays it (shelf.js)
     place(now) {
-        const at = `${this.lastReq} ${this.delay}`;
+        const at = `${this.lastReq} ${this.delay} ${this.pageSub}`;
         if (this.placed === at || (!now && Date.now() - (this.placedAt || 0) < PLACE_MS)) return;
         this.placed = at;
         this.placedAt = Date.now();
-        try { fs.writeFileSync(path.join(this.dir, 'place.json'), JSON.stringify({ n: this.lastReq, last: this.m.bounds.length - 2, delay: this.delay })); }
+        try { fs.writeFileSync(path.join(this.dir, 'place.json'), JSON.stringify({ n: this.lastReq, last: this.m.bounds.length - 2, delay: this.delay, sub: this.pageSub })); }
         catch (e) { /* the next request */ }
     }
 

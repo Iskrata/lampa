@@ -95,7 +95,10 @@ from Lampa's own page on such a TV is the `Referer`, `https://mediaservices.cdn-
 (`server.js` `airplayTv`). It isn't sent to the home address (below): a page on https may not load http. Checked the same
 day with curl-like requests, old and new code side by side on an HDR test file: the LG's request gets the master; Lampa's
 page on an LG, a Mac, `?media=1` and an SDR film get the playlist as before. Not yet checked: that the LG shows them.
-The subtitle is the one the page showed when AirPlay started; another picked later needs AirPlay off and on.
+The subtitle is the one the page showed when AirPlay started; another picked later needs AirPlay off and on. It is kept in
+the session's `place.json` across a restart (10 min): that evening the LG asked 10 s after a deploy and got a master with
+none turned on. Checked: with the service restarted between the page's `.vtt` and the TV's request, the TV gets the
+page's subtitle turned on (before: none).
 
 ## An AirPlay TV at home: the home address
 
