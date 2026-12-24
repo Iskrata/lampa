@@ -117,15 +117,22 @@ function master(s, tv) {
     return lines.join('\n') + '\n';
 }
 
+// An AirPlay receiver fetching the stream itself. A Samsung TV says "AirPlay/2.0 ... MFi_AirPlay_Device". An LG TV runs
+// Apple's AirPlay web app in its browser: its User-Agent is any webOS page's ("Web0S ... WebAppManager", also Lampa's
+// own on that TV), and only the Referer tells it apart (Knives Out from a Mac, 2026-12-24: taken for a browser, the TV
+// got the video alone and showed no subtitles)
+const airplayTv = req => /^AirPlay\//.test(req.headers['user-agent'] || '') ||
+    /^https:\/\/[a-z0-9.-]+\.cdn-apple\.com\/airplay_webapp\//.test(req.headers.referer || '');
+
 // An HDR film AirPlayed from a phone whose screen doesn't show HDR: the phone plays the video playlist alone
 // (desktop/compat.js), which has no subtitles, and draws them itself from <track>.vtt, so they stayed on the phone
 // (the user, 2026-12-18, Harry Potter and the Half-Blood Prince 2160p, iPhone iOS 18.7, a Samsung TV). The phone
 // can't be given a master instead: with this video every master failed on it, also one with nothing but BANDWIDTH
 // (iOS 27 simulator, the film's own segments, 2026-12-18: "loads nothing" marked PQ, "Media failed to decode"
 // otherwise; the video playlist alone played). The TV fetches the stream itself from the same address, as
-// "AirPlay/...": it gets a master for that playlist, with the subtitle the page last loaded turned on.
+// an AirPlay receiver (airplayTv): it gets a master for that playlist, with the subtitle the page last loaded turned on.
 function tvMaster(req, s, url) {
-    return /^AirPlay\//.test(req.headers['user-agent'] || '') && /^(PQ|HLG)$/.test(s.m.videoRange) && !url.searchParams.has('media') &&
+    return airplayTv(req) && /^(PQ|HLG)$/.test(s.m.videoRange) && !url.searchParams.has('media') &&
         s.tracks().length ? master(s, { sub: s.pageSub || '' }) : null;
 }
 
@@ -207,7 +214,8 @@ async function fed(hash, p, res, reading, file) {
 // 8.5 Mbit/s there (2026-12-18, Harry Potter 2160p REMUX on a Samsung TV: 587 MB in 554 s, behind the ~10 Mbit/s the
 // film needs, so it kept stalling), while a Mac at home got 160 Mbit/s on the same path and 240 Mbit/s from the
 // home address. A TV asking for a playlist from the home's own public IP (Cloudflare's Cf-Connecting-Ip, the same
-// as this server's) is sent to the home address; its segments then come from there (relative URLs).
+// as this server's) is sent to the home address; its segments then come from there (relative URLs). Not an LG TV
+// (airplayTv): its AirPlay is a web page on https, which may not load http.
 let homeIp = '';
 function learnHomeIp() {
     if (!cfg.lanBase) return;

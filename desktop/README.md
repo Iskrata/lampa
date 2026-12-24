@@ -829,6 +829,16 @@ stamped field (`updated`) when a page sends an older one.
 every load, two 404s each time (2026-12-20). `personal.lampa` is asked for too and stays a 404 on purpose: when it
 answers, `Personal.confirm()` is true, which changes Lampa's ads check and its `whoi` call (app.min.js).
 
+## A torrent's own subtitle files
+
+Lampa lists the `.srt` files next to a video (`parseSubs`) by their stream address. With the remux that is a master
+playlist of the `.srt`: error 500, and Lampa shows this list instead of the stream's own tracks (`customSubs ||
+textTracks`). The remux already offers those files in the master, so `compat.js` (`dropFileSubs`) takes them out of the
+play data at `start`, before Lampa reads it at `ready`. Found 2026-12-24 with Knives Out by YTS in Safari
+(`master.m3u8?index=2` answered 500). Checked in Chromium on the dev server with a test film: before, a nameless entry
+came first, then the stream's "English" (hls.js hands its tracks over later); now only "English", and its lines show.
+Not checked in Safari, which has no such second list.
+
 ## Changes to Lampa itself (`app.min.js`)
 
 Thirteen small edits, each marked `Lampa Desktop:`; re-apply them when updating from upstream:

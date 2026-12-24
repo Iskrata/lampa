@@ -390,7 +390,7 @@ class Session {
     async hasTrack(id) {
         if (!this.tracks().some(t => t.id === id) && /^(os|mt)/.test(id)) await this.ready();
         const x = /^(os|mt)([a-z]{2})$/.exec(id);
-        return this.tracks().some(t => t.id === id) || this.ownEnglish(id) ||
+        return this.tracks().some(t => t.id === id) || this.ownEnglish(id) || this.noOwn(id) ||
             !!(x && x[2] !== 'en' && (x[1] === 'os' ? x[2] in this.found && (this.found[x[2]] || this.canTranslate(x[2])) : this.canTranslate(x[2])));
     }
 
@@ -417,6 +417,10 @@ class Session {
     // knew the torrent's subtitle files (sidecar.js) carries on with it after a restart, without asking again
     ownEnglish(id) { return id === 'osen' && this.english && !this.tracks().some(t => t.id === id); }
 
+    // and the other way round: `sub0` from a master made while a torrent's subtitle file of adverts still counted
+    // (sidecar.js MIN_BYTES), or by an older version, in a file with no subtitles: the English from OpenSubtitles
+    noOwn(id) { return id === 'sub0' && !this.m.subs.length && !!this.fetched; }
+
     // OpenSubtitles' answers for the languages the file has no subtitles in, waited for up to `ms`
     ready(ms = 8000) {
         const all = Promise.all([this.english ? null : this.fetched].concat(Object.values(this.picks)));
@@ -432,6 +436,7 @@ class Session {
     // folder, so a restart answers the same; a new player starts afresh (newPlayer).
     async subtitle(id, n) {
         this.used = Date.now();
+        if (this.noOwn(id)) id = 'osen';
         const said = path.join(this.dir, `said-${id}-${n}.txt`);
         try { return fs.readFileSync(said, 'utf8'); } catch (e) { /* the first time */ }
         const from = this.m.bounds[n], to = this.m.bounds[n + 1];
@@ -481,6 +486,7 @@ class Session {
     async allCues(id, ms, from, to) {
         await (ms ? Promise.race([this.sidecars, new Promise(r => setTimeout(r, ms).unref())]) : this.sidecars);
         if (this.ownEnglish(id)) id = 'sub0';
+        if (this.noOwn(id)) id = 'osen';
         const own = /^sub(\d+)$/.exec(id);
         let all;
         if (own) {

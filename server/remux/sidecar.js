@@ -12,6 +12,11 @@ const cfg = require('./config');
 const { post } = require('./torrserver');
 const { parseSrt, episodeOf } = require('./opensubs');
 
+// A subtitle file smaller than this has no film's lines in it, about 14 at most: YTS puts a 267-byte .srt of four adverts
+// ("Provided by YTS.MX") next to some films. Taken for the film's English, it kept OpenSubtitles from being asked, and
+// Knives Out had no subtitles anywhere (2026-12-24). The 19 real ones kept on ruby that day are 50 to 144 KB; the other
+// two are that one and an empty file
+const MIN_BYTES = 1024;
 const SUB = /\.(srt|vtt)$/i, VIDEO = /\.(mkv|mp4|m4v|avi|mov|ts|webm)$/i;
 const stem = p => p.split('/').pop().replace(/\.[^.]+$/, '');
 const words = s => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -35,7 +40,7 @@ async function files(hash, index) {
     if (!video) return [];
     const name = stem(video.path).toLowerCase(), ep = episodeOf(video.path), mine = new Set(words(name));
     const alone = !ep && all.filter(f => VIDEO.test(f.path)).length === 1;
-    return all.filter(f => SUB.test(f.path)).filter(f => {
+    return all.filter(f => SUB.test(f.path) && !(f.length < MIN_BYTES)).filter(f => {
         const e = episodeOf(f.path);
         if (e && ep && !same(e, ep)) return false;
         return f.path.toLowerCase().includes(name) || same(e, ep) || (alone && !e);

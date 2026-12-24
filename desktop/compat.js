@@ -336,8 +336,19 @@
         fail(text);
     }
 
+    // Lampa lists the torrent's own subtitle files (parseSubs) by their stream address, which with the remux is a master
+    // playlist of the .srt: error 500, and Lampa shows that list instead of the stream's own tracks. The remux
+    // already offers those files in the master (server/remux/sidecar.js), so they are left out before Lampa reads
+    // them ("ready"). Knives Out by YTS, 2026-12-24: master.m3u8?index=2 for its .srt, answered 500.
+    function dropFileSubs(data) {
+        if (!data || !Array.isArray(data.subtitles)) return;
+        var left = data.subtitles.filter(function (s) { return !/\/gst\/[0-9a-f]{40}\/master\.m3u8/i.test(s && s.url || ''); });
+        if (left.length !== data.subtitles.length) data.subtitles = left.length ? left : false;
+    }
+
     function begin(data) {
         stopWatching();
+        dropFileSubs(data);
         var url = (data && data.url) || '';
         var c = current = { url: url, at: Date.now(), stuckSince: Date.now(), readySince: 0, idleSince: 0, played: false, lastTime: -1, codecs: '',
             resume: resumeAt(data), handed: !/\/gst\/[0-9a-f]{40}\/master\.m3u8/i.test(url) };

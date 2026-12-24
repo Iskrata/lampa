@@ -86,7 +86,16 @@ So the TV is answered differently: it asks for the same address itself (`User-Ag
 session's `video.m3u8` it gets a master (`tvMaster`) listing the subtitles with the one the page last loaded as a
 whole `.vtt` turned on (`DEFAULT=YES`; none when the page shows none), and `video.m3u8?media=1` as its variant.
 Checked in Node with a stand-in session: the TV gets that master, the phone, the `?media=1` request and an SDR film
-get the playlist as before. Not yet checked with the real TV.
+get the playlist as before. A Samsung TV asked for it that evening (`AirPlay: a master for the TV, subtitles osen`).
+
+**An LG TV isn't `AirPlay/...`** (2026-12-24, Knives Out 1080p HDR from a Mac; the user: no subtitles on the TV). It runs
+Apple's AirPlay web app in its browser, so its `User-Agent` is any webOS page's (`Mozilla/5.0 (Web0S; Linux/SmartTV) ...
+WebAppManager`), and it got the video playlist alone: no subtitle request from it in `access-public.log`. What tells it
+from Lampa's own page on such a TV is the `Referer`, `https://mediaservices.cdn-apple.com/airplay_webapp/<version>/airplay.html`
+(`server.js` `airplayTv`). It isn't sent to the home address (below): a page on https may not load http. Checked the same
+day with curl-like requests, old and new code side by side on an HDR test file: the LG's request gets the master; Lampa's
+page on an LG, a Mac, `?media=1` and an SDR film get the playlist as before. Not yet checked: that the LG shows them.
+The subtitle is the one the page showed when AirPlay started; another picked later needs AirPlay off and on.
 
 ## An AirPlay TV at home: the home address
 
@@ -847,6 +856,12 @@ sync again", Choko boko, 2026-10-24).
 - **Which files.** A `.srt` or `.vtt` of the torrent whose path has the video's name in it (next to it, or in a
   folder named after it), or that names the same episode (`S01E22`), or the only one of a torrent with one video
   and no episode in its name. One that names another episode never is.
+- **Not one under 1 KB** (`MIN_BYTES`, since 2026-12-24): YTS's Knives Out (3b2694fb) comes with a 267-byte `.srt` of four
+  adverts ("Provided by YTS.MX"). It counted as the film's English, so OpenSubtitles was never asked and there were no
+  subtitles on the Mac or the TV (the TV's 238 subtitle requests: four with an advert, the rest empty). Of the 21 kept on
+  ruby that day, the 19 real ones are 50 to 144 KB, the others this one and an empty one. A player that got the
+  master before (with `sub0`) gets OpenSubtitles' English through it (`session.js` `noOwn`). Checked with a stand-in
+  TorrServer and OpenSubtitles, old and new code side by side; a real `.srt` next to a film is used as before.
 - **Language** from the words of its name that aren't the video's (`eng`, `English`, `bul`, `rus`...: the same
   patterns as the file's own tracks); a name with no letters left (`<video>.srt`, `2.srt`) is English. One per
   language the file has none inside: a full one before a forced one, plain before SDH (`SDH`, `HI`, `CC`).
