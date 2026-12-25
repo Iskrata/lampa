@@ -55,11 +55,22 @@
     // Airbender", "Avatar The Last Airbender" vs "Avatar The Legend of Aang").
     var AFTER = /^((19|20)\d\d|s\d{1,2}(e\d{1,3})?|e\d{1,3}|season|seasons|series|complete|\d{3,4}p|4k|uhd|hdr|extended|remastered|unrated|imax|directors|theatrical|repack|proper|web|webrip|bluray|hdtv|multi|dual|aka|\d{1,2}x\d{2})$/;
 
-    // the release name starts with the title (or its original title), followed by one of AFTER or nothing.
+    // the names a release may go by: the title, its original title, and TMDB's alternative titles (the server's pick has
+    // them) that say the whole title and more. All 233 releases of "Ninjago: Masters of Spinjitzu" are "LEGO Ninjago
+    // Masters of Spinjitzu": none was this show (2026-12-23). Not the shorter ones: "Ninjago" alone is other shows too
+    function names(movie) {
+        var own = [movie.title, movie.name, movie.original_title, movie.original_name].filter(words);
+        var alt = movie.alternative_titles || {};
+        return own.concat((alt.results || alt.titles || []).map(function (a) { return a.title; }).filter(function (a) {
+            return own.some(function (x) { return (' ' + words(a) + ' ').indexOf(' ' + words(x) + ' ') >= 0; });
+        }));
+    }
+
+    // the release name starts with one of names(), followed by one of AFTER or nothing.
     // Leading tags such as [LAMPA] or "www.site.org -" are skipped.
     function sameTitle(t, movie) {
         var name = words(t.replace(/^\s*(\[[^\]]*\]|\([^)]*\)|www\.\S+\s*-?)\s*/gi, ''));
-        return [movie.title, movie.name, movie.original_title, movie.original_name].some(function (x) {
+        return names(movie).some(function (x) {
             var w = words(x);
             if (!w || name.indexOf(w) !== 0) return false;
             var next = name.slice(w.length).trim().split(' ')[0];

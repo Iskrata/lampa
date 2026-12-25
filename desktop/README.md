@@ -239,7 +239,11 @@ episode.
      Cyrillic titles never pass;
    - are this title: the release name **starts** with the title (after tags like `[LAMPA]`), followed by a
      year, season, resolution or edition word, not by more words. "Avatar" doesn't match "Avatar Aang The
-     Last Airbender", and "Avatar The Last Airbender" doesn't match "Avatar The Legend of Aang". A film:
+     Last Airbender", and "Avatar The Last Airbender" doesn't match "Avatar The Legend of Aang". TMDB's
+     alternative titles count too when they hold the whole title and more (`names`, since 2026-12-25, in the server's
+     pick): all 233 releases of "Ninjago: Masters of Spinjitzu" say "LEGO Ninjago …", so it had nothing to play. Old and
+     new rules over the same Jackett results for 32 titles that day: 29 the same, no release lost, Ninjago 0 → 16
+     and LEGO Masters 0 → 7 (each season's first episode). A film:
      the year within one, no series packs. A series: a year in the name must be within its years on air,
      which tells the 2005 animated "Avatar: The Last Airbender" from the 2024 live-action one;
    - hold the episode wanted: a pack whose season range covers it, or that exact episode;

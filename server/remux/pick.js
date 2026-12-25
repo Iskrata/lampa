@@ -49,12 +49,12 @@ async function json(url, ms) {
     return r.json();
 }
 
-// the title as Lampa's title page has it (names, dates, runtimes, seasons, genres)
+// the title as Lampa's title page has it (names, dates, runtimes, seasons, genres), and its other names (rules.names)
 const titles = new Map();
 function details(kind, tmdb) {
     return cached(titles, kind + tmdb, TMDB_KEEP_MS, () =>
         json(`https://api.themoviedb.org/3/${kind}/${tmdb}?api_key=${cfg.tmdbKey}&language=en` +
-            (kind === 'movie' ? '&append_to_response=release_dates' : ''), 10000));
+            '&append_to_response=alternative_titles' + (kind === 'movie' ? ',release_dates' : ''), 10000));
 }
 
 // The day a film can first be watched at home anywhere (TMDB's digital, physical or TV release dates), when TMDB
