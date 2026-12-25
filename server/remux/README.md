@@ -380,8 +380,8 @@ back, and so on. Closing the film on one device stopped the run and dropped the 
 - **A warm-up counts while it waits** (`Run.place`): one that needs a segment just past a run held back joins that run, so the run
   goes on for it. Without that an iPhone's start (`now=1`) waited over 22 s in a test, 0.8 s with it.
 - **How far the start is** (heartbeat `Startup`, `started`) is for the viewer that asks (`who=` there too: `compat.js`, `progress.js`).
-  Before, a second device was told 100 % at once because the first had played (in a test on a slow torrent 6 s before its own
-  first segment was written), and Safari got the stream then. With nobody else on the file, anything written counts, as before.
+  Before, a second device was told 100 % at once because the first had played (on a slow torrent, before any of its own
+  video was made), and Safari got the stream then. With nobody else on the file, anything written counts, as before.
 - **What each player was told** is its own: the subtitle on its page (AirPlay HDR), the subtitle segments already sent to it.
 - **Kept video:** around each viewer's place (`prune`, `place.json` `also`, `shelf.js`). A new process keeps the places of the one
   before for 10 min: in a test, the first player to ask had the other's video deleted, and it waited 20 s.
@@ -405,11 +405,11 @@ two need together), the same evening:
 | after | 2 | 30 / 24 | 0.8 s / 0.7 s |
 | after, beside two other tests | 2 | 21 / 17 | 1.2 s / 1.1 s |
 
-A single viewer is as before (1 start), four at four places get 4 runs, and a deploy in the middle of two watching starts no
-new run. Also played for real, on Big Buck Bunny's torrent: Chrome 159 at 1:00 and Safari (iOS 27 simulator) at 7:00 at once,
-neither waited after its start, and Safari played on after Chrome closed the film; its picture came 4.6 s after the tap, alone and
-with Chrome playing. Not tried: an AirPlay TV beside a second
-device.
+A single viewer is as before (1 start) and four at four places get 4 runs. A deploy in the middle of two watching: 0 to 0.8 s of
+waiting at a time (the new process may start a run of its own); from the version before this one up to 7 s, once. Also played for
+real, on Big Buck Bunny's torrent: Chrome 159 at 1:00 and Safari (iOS 27 simulator) at 7:00 at once, neither waited after its start,
+and Safari played on after Chrome closed the film; its picture came 4.6 s after the tap, alone and with Chrome playing. Downloads and
+release switching (`like=`) gave the same results as the version before. **Not tried with it: AirPlay to a TV.**
 
 ## Making the rest ahead (`session.js`)
 

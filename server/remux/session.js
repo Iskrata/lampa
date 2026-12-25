@@ -401,7 +401,7 @@ class Session {
     }
 
     // a page's heartbeat: its viewer is there, though it asks for no video
-    beatFrom(from, who) { for (const v of this.viewers.values()) if (v.id === who || v.from === from) v.used = Date.now(); }
+    beatFrom(from, who) { for (const v of this.viewers.values()) if (v.id === who || (v.from || []).includes(from)) v.used = Date.now(); }
 
     // from now on this viewer goes by that run (null: none); one nobody goes by any more stops
     follow(v, run) {
@@ -677,10 +677,10 @@ class Session {
     // a player asked for the master: it has no lines yet, so it gets the best ones known
     said(who) { return who ? `said-${who}-` : 'said-'; }
     newPlayer(who, from) {
-        // (from: the device the page is on, for heartbeats that don't name the viewer)
+        // (from: the devices it is on, for heartbeats that don't name the viewer: the phone's page and the TV it AirPlays to)
         // (opened: the page reads the master before the player does, and the start may be made in between)
         const v = this.viewer(who);
-        Object.assign(v, { from, used: Date.now(), opened: v.opened && !v.asked ? v.opened : Date.now(), left: false, asked: false });
+        Object.assign(v, { from: [...new Set([...(v.from || []), from])].slice(-4), used: Date.now(), opened: v.opened && !v.asked ? v.opened : Date.now(), left: false, asked: false });
         const mine = new RegExp(`^${this.said(who)}(sub\\d+|os[a-z]{2}|mt[a-z]{2})-`);
         try { for (const f of fs.readdirSync(this.dir)) if (mine.test(f)) fs.rmSync(path.join(this.dir, f), { force: true }); } catch (e) { /* none */ }
     }
