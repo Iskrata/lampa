@@ -94,7 +94,18 @@ video playlist alone played without tracks; a master with only the PQ variant lo
 with the PQ and an SDR variant played the SDR one, and Safari listed the subtitle track and loaded its lines. Apple asks for
 it: "For backward compatibility, SDR streams MUST be provided"
 (https://developer.apple.com/documentation/http-live-streaming/hls-authoring-specification-for-apple-devices). None of the
-masters tried on 2026-12-18 had one. Not built, and not tested: that a TV then plays the PQ variant with the subtitle on.
+masters tried on 2026-12-18 had one.
+
+**`air.m3u8`: the master for the time the film is on the TV** (built 2026-12-25; off unless turned on in Settings, and not
+yet seen on a real TV). The page changes to it once the video is on AirPlay (desktop/airhdr.js; desktop/README.md "AirPlay").
+Same address for both, answered by who asks (`airMaster`): Safari on an iPhone, iPad or Mac gets the PQ variant and an SDR
+one, so it opens it and has the subtitle tracks to choose from; an AirPlay TV and anything unknown get the PQ variant alone.
+The tracks are the same in both. Nothing is re-encoded: the SDR variant (`blank.m3u8`, `blank.js`) is a black 320x180
+picture with silence, one frame per segment, on the film's own segment times, built in memory (3.5 KB for 11.6 s). A log
+line says who asked (`AirPlay HDR: the TV's master, HDR alone, subtitles sub1`).
+Checked 2026-12-25 on a made-up 1 h PQ film with uneven segments: ffmpeg decodes the blank segments without a warning, times
+exact; requests as an iPhone, a Samsung, an LG and an unknown player got what is written here; the iOS 27 simulator played
+it from 2426 s with length 3600 s and Bulgarian lines in time.
 
 **An LG TV isn't `AirPlay/...`** (2026-12-24, Knives Out 1080p HDR from a Mac; the user: no subtitles on the TV). It runs
 Apple's AirPlay web app in its browser, so its `User-Agent` is any webOS page's (`Mozilla/5.0 (Web0S; Linux/SmartTV) ...
@@ -341,6 +352,11 @@ Measured 2026-10-20 on the home server (scripts run there against its TorrServer
 - **Why the warm-up is slow:** the home server is behind CGNAT with no IPv6, so TorrServer can only dial out.
   Only peers that accept incoming connections are reachable. It connected to 1-5 of the 120-148 peers it knew
   about.
+
+**A start from the same place twice** (2026-12-25). ffmpeg writes a run's subtitles to `sub<k>-<n>.vtt` and ends at once if
+the file is there ("File exists", exit 239), so a film played again from the place an earlier run started, with its segments
+deleted for space since, never started. Found on a Mac with 11 GB free; not once in ruby's logs, where segments stay.
+`Session.run()` reads the old file's lines and removes it first. Checked on the folder that had failed: it played.
 
 ## Making the rest ahead (`session.js`)
 

@@ -43,6 +43,7 @@ const shelf = require('./shelf');
 const startup = require('./startup');
 const source = require('./source');
 const cfg = require('./config');
+const blank = require('./blank');
 const { post: torrserver, describe, keep, forget } = require('./torrserver');
 const downloads = require('./download');
 const swarms = require('./swarm');   // (swarm() below is the log's peers line)
@@ -91,7 +92,7 @@ async function swarm(hash) {
 const LANG_NAMES = { en: 'English', bg: 'Bulgarian', ru: 'Russian' };
 
 // tv: the master for an AirPlay receiver asking for the video playlist (tvMaster): the same folder, the subtitle
-// the page shows turned on
+// the page shows turned on. tv.air: the master of an AirPlayed HDR film (airMaster), tv.blank with the SDR variant
 function master(s, tv) {
     // the title rides along in every path (<file>.<lang>.<kind><tmdb>/): a session made again from a segment
     // request (after a restart the player carries on without asking for the master) still knows the episode
@@ -109,11 +110,13 @@ function master(s, tv) {
             `DEFAULT=${(tv ? t.id === tv.sub : m.subsOn && k === 0 && t.lang === 'en') ? 'YES' : 'NO'},AUTOSELECT=${first || (tv && t.id === tv.sub) ? 'YES' : 'NO'},` +
             // the TV loads a track only when the phone selects it, and the phone has none to select (tvMaster): it shows a
             // forced one by itself (2026-12-18: DEFAULT=YES alone, the TV never asked for osen.m3u8)
-            `FORCED=${tv && t.id === tv.sub ? 'YES' : 'NO'},URI="${base}${t.id}.m3u8"`);
+            `FORCED=${tv && !tv.air && t.id === tv.sub ? 'YES' : 'NO'},URI="${base}${t.id}.m3u8"`);
     });
     lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${m.bandwidth},CODECS="${m.codecs}"` +
         (m.resolution ? `,RESOLUTION=${m.resolution}` : '') + `,VIDEO-RANGE=${m.videoRange}` + (tracks.length ? ',SUBTITLES="subs"' : ''));
     lines.push(`${base}video.m3u8${tv ? '?media=1' : ''}`);
+    if (tv && tv.blank) lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=20000,CODECS="${blank.CODECS}",RESOLUTION=${blank.RESOLUTION},VIDEO-RANGE=SDR` +
+        (tracks.length ? ',SUBTITLES="subs"' : ''), 'blank.m3u8');
     return lines.join('\n') + '\n';
 }
 
@@ -134,6 +137,15 @@ const airplayTv = req => /^AirPlay\//.test(req.headers['user-agent'] || '') ||
 function tvMaster(req, s, url) {
     return airplayTv(req) && /^(PQ|HLG)$/.test(s.m.videoRange) && !url.searchParams.has('media') &&
         s.tracks().length ? master(s, { sub: s.pageSub || '' }) : null;
+}
+
+// The other way for the same film (desktop/airhdr.js, 2026-12-25): once the video is on the TV, the page changes to this
+// address. The phone gets a master with a black SDR variant beside the HDR one (blank.js): with one, Safari without HDR
+// opens it and has the subtitle tracks, so what is picked on the phone goes to the TV as for any film. The TV asks for the
+// same address and gets the HDR variant alone, never the black one; so does anything that isn't Safari on a phone or Mac.
+function airMaster(req, s) {
+    const phone = !airplayTv(req) && /^Mozilla\/5\.0 \((iPhone|iPad|iPod|Macintosh)/.test(req.headers['user-agent'] || '');
+    return { phone, text: master(s, { sub: s.pageSub || '', air: true, blank: phone }) };
 }
 
 function playlist(s, item, map) {
@@ -342,6 +354,15 @@ async function handle(req, res) {
         if (tv) console.log(`${hash.slice(0, 8)}:${s.m.index} AirPlay: a master for the TV, subtitles ${s.pageSub || 'off'}`);
         return send(res, 200, tv || playlist(s, i => `seg${i}.m4s`, 'init.mp4'), TYPES.m3u8);
     }
+    if (b === 'air.m3u8') {
+        const air = airMaster(req, s);
+        console.log(`${hash.slice(0, 8)}:${s.m.index} AirPlay HDR: ${air.phone ? 'the phone\'s master, with a black SDR variant' : 'the TV\'s master, HDR alone'}, subtitles ${s.pageSub || 'off'}`);
+        return send(res, 200, air.text, TYPES.m3u8);
+    }
+    if (b === 'blank.m3u8') return send(res, 200, playlist(s, i => `blank${i}.m4s`, 'blank.mp4'), TYPES.m3u8);
+    if (b === 'blank.mp4') return send(res, 200, blank.INIT, TYPES.mp4);
+    if ((m = /^blank(\d+)\.m4s$/.exec(b)) && +m[1] < s.m.bounds.length - 1)
+        return send(res, 200, blank.segment(+m[1], s.m.bounds[+m[1]], s.m.bounds[+m[1] + 1]), TYPES.mp4);
     if (b === 'init.mp4') return sendFile(res, await fed(hash, s.init(), res, undefined, file), req.headers.range);
     if ((m = /^seg(\d+)\.m4s$/.exec(b))) {
         const t0 = Date.now(), bd = s.m.bounds, secs = (bd[+m[1] + 1] - bd[+m[1]]) || 0;

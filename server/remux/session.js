@@ -150,7 +150,7 @@ class Session {
         // the torrent and swarm.js called a live swarm dead: VisionQuest on 2026-10-20 at 14:29, a new tab asking
         // seg0 of a run at about seg70 (README "Dead swarms")
         const j = this.job;
-        if (!j || j.ended || n < j.cur || n > j.cur + JUMP) this.start(n);
+        if (!j || j.ended || n < j.cur || n > j.cur + JUMP) this.run(n);
         else this.flow();
         await this.until(() => this.has(n), WAIT_MS);
         return this.file(n);
@@ -211,7 +211,7 @@ class Session {
         const n = this.gap();
         if (n >= this.m.bounds.length - 1 || n - this.lastReq > this.ahead() - 10 || this.filled.has(n) || this.peerMakes(n)) return;
         this.filled.add(n);
-        this.start(n);
+        this.run(n);
     }
 
     // the next episode, made while the one before plays from disk (server.js): left alone once someone plays it
@@ -235,6 +235,21 @@ class Session {
     reading(n) {
         const j = this.job;
         return !!j && !j.ended && !j.paused && n >= j.start;
+    }
+
+    // A run from a place an earlier run started at finds that run's subtitle files, and ffmpeg ends at once ("File
+    // exists"), so the player waited for good: a film played again from the same place after its segments were deleted
+    // for space (a Mac with 11 GB free, 2026-12-25; never in ruby's logs). Their lines are read, then they go.
+    // (Not in start(): a change there throws away the video kept on disk, see cutting())
+    run(n) {
+        this.stop();
+        runFiles(this.m, this.dir, n).forEach((f, k) => {
+            if (!f || !fs.existsSync(f)) return;
+            this.readCues(k);
+            // (Windows: the ffmpeg just stopped may hold it for a moment)
+            try { fs.rmSync(f, { recursive: true, maxRetries: 5, retryDelay: 50 }); } catch (e) { console.error(`${f}: ${e.message}`); }
+        });
+        this.start(n);
     }
 
     start(n) {

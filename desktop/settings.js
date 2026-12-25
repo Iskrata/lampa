@@ -44,13 +44,17 @@
             toggle('Play the next episode automatically', 'playlist_next'),
             toggle('Trailers', 'ruby_hero_trailers'),
             toggle('Trailer sound', 'ruby_trailer_sound'),
+            window.rubyAirHdr && rubyAirHdr.offered() ? { title: 'Subtitles on the TV for 4K HDR (test)', subtitle: onOff(rubyAirHdr.on()), run: function () {
+                rubyAirHdr.on(!rubyAirHdr.on());
+                again();
+            } } : null,
             { title: rubyTrakt.connected() ? 'Trakt' : 'Connect Trakt', subtitle: rubyTrakt.connected() ? 'Connected' : 'Sync what you watch with trakt.tv', run: function () {
                 if (!rubyTrakt.connected()) rubyTrakt.connect();
                 else again();
             } },
             { title: 'Manage profiles', run: function () { rubyProfiles.manage(); } },
             { title: 'Advanced settings', subtitle: 'Needs the PIN', run: advanced }
-        ];
+        ].filter(Boolean);
         function toggle(title, key) {
             var on = Lampa.Storage.field(key) !== false && Lampa.Storage.field(key) !== 'false';
             return { title: title, subtitle: onOff(on), run: function () { Lampa.Storage.set(key, !on); again(); } };

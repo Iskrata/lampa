@@ -137,6 +137,7 @@
         if ((range === 'PQ' || range === 'HLG') && variant && !showsHdr()) {
             var base = src.split('?')[0].replace(/[^/]*$/, '');
             out.url = base + variant;
+            out.air = base + variant.replace(/video\.m3u8.*$/, 'air.m3u8');
             out.subs = subs.map(function (l, i) {
                 return { index: i, label: attr(l, 'NAME'), language: attr(l, 'LANGUAGE'), ruby_reload: true,
                     url: base + attr(l, 'URI').replace(/\.m3u8(\?.*)?$/, '.vtt$1') };
@@ -151,7 +152,8 @@
     // from an iPhone, iOS 18.7). Two tries that evening failed and were taken out: switching to the master once
     // the video was on the TV (c224188) dropped the route, switched back and looped; giving the master from the
     // start while the TV was connected (c43827e) loaded nothing on the phone ("not playing yet after 10s, buffered
-    // none", the master's only variant PQ), so AirPlay never took over. The lines below log the route and choice.
+    // none", the master's only variant PQ), so AirPlay never took over. airhdr.js does it with a master the phone can
+    // open (out.air). The lines below log the route and choice.
     var onTv = false;
     document.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', function (e) {
         if (e.target && e.target.tagName === 'VIDEO') onTv = !!e.target.webkitCurrentPlaybackTargetIsWireless;
@@ -210,6 +212,7 @@
                     if (c) { c.handed = true; c.idleSince = 0; }
                     url.call(self, o.url || src);
                     if (o.subs && o.subs.length) Lampa.Player.subtitles(o.subs);
+                    if (window.rubyAirHdr) rubyAirHdr.opened(o);
                 });
             });
         };
@@ -401,7 +404,7 @@
     function video() { var v = spare; spare = null; return v; }
     ['touchend', 'click', 'keydown'].forEach(function (e) { document.addEventListener(e, ready, true); });
 
-    window.rubyCompat = { caps: caps, playable: playable, decodes: decodes, video: video };
+    window.rubyCompat = { caps: caps, playable: playable, decodes: decodes, video: video, showsHdr: showsHdr };
 
     var t = setInterval(function () {
         if (!window.Lampa || !Lampa.Player || !Lampa.PlayerVideo || !Lampa.Storage || !Lampa.Platform) return;

@@ -43,6 +43,7 @@ see "Touch devices and phones".
 | `player.js` | the player's labelled Subtitles button, the Quality menu and an AirPlay button |
 | `iosplayer.js` | on iPhones, inside iOS's own full-screen player: "Skip intro" and "Next episode in 7" as a line in the picture, and its 10 s forward button skips the intro or starts the next episode ("Skip intro and Next episode on iPhones and while AirPlaying") |
 | `airplay.js` | while the video plays on an AirPlay screen, and while a start hasn't played yet, what it does (pause, page hidden, route lost, stuck loading) goes to the remux's log ("AirPlay") |
+| `airhdr.js` | `rubyAirHdr`: an HDR film AirPlayed from a screen without HDR changes to a stream with subtitle tracks while it is on the TV (a setting, off by default) |
 | `compat.js` | `rubyCompat`: plays on this device or says why: releases it can't decode left out, HDR it can't show as the video playlist, a tap readies the player's `<video>` (Safari), a stuck start ends in an error |
 | `presence.js` | who's watching now, in the top bar (the shared `./sync/` folder) |
 
@@ -1184,6 +1185,19 @@ decides.
   dev server (Chromium, two 6 s clips as a playlist, `webkitCurrentPlaybackTargetIsWireless` set on the video):
   at the end and on the panel's Next episode the same element went on to episode 2 and played; without it, a
   new element as before. Not checked with a real Apple TV (that Safari keeps the route when `src` changes).
+- **Subtitles on the TV for HDR films** (`airhdr.js`, 2026-12-25; the user, twice: they show on the phone, not on the TV).
+  Settings → "Subtitles on the TV for 4K HDR (test)", `localStorage` `ruby_air_hdr`, per device, **off** until seen working on a
+  TV; shown only in Safari on a screen without HDR. Such a screen plays the bare video playlist, which has no subtitle tracks
+  (compat.js), and the page draws the lines. With the setting on, once the video is on AirPlay the player changes to the
+  remux's `air.m3u8` on the same `<video>`, at the same place, with the subtitle tracks in the stream (why and what the TV gets:
+  server/remux/README.md "Subtitles on the TV for an HDR film"), and back when AirPlay ends. Changing `src` takes the video
+  off the TV until the new stream plays (0.1-1.6 s, the phone's log of 2026-12-18); the first try (c224188) took that for
+  AirPlay ending and looped. So "not on the TV" counts after 2 s, or 10 s if the TV never took the stream; a stream the TV
+  doesn't take, doesn't play in 25 s, or that fails goes back once and isn't tried again for that film.
+  Checked 2026-12-25 in the iOS 27 simulator with the 18 December events replayed (route off at the change, on 0.5 s after
+  playing): one change, the place and Bulgarian kept, one change back at the end; a TV that never takes it: back after 10 s, no
+  second try; an error: back in 0.4 s; setting off: no change. Not checked: a real AirPlay route and a real TV. The log says
+  `airplay hdr to the TV's stream …` / `back to the video playlist …: <why>`.
 - **Drops from the TV** (the user, 2026-10-25: "it disconnects sometimes, it needs to be open… when I pause
   the TV stops"). The TV is a Samsung "65\" QLED" (AirPlay 2, `User-Agent: AirPlay/2.0 … MFi_AirPlay_Device`),
   which fetches the stream itself. In ruby's `access-public.log` of 2026-10-24/25 (Caddy, read 2026-10-26) the
