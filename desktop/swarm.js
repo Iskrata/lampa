@@ -174,15 +174,17 @@
 
     function stop() { clearInterval(watch); watch = 0; }
 
+    // a switch away from another film, a format no browser plays or a link that failed isn't the swarm's fault and
+    // costs no wait: it doesn't count (the list runs out instead)
+    function isFree(why) { return why === 'other' || why === 'codec' || why === 'nolink'; }
     function switchRelease(why) {
         stop();
-        // a switch away from another film or a link that failed isn't the swarm's fault and costs no wait: it
-        // doesn't count (the list runs out instead)
-        var free = why === 'other' || why === 'nolink';
+        var free = isFree(why);
         var c = current, next = c && (free || c.switches < MAX_SWITCHES) ? nextRelease(why) : null;
         var v = Lampa.PlayerVideo.video(), at = v && v.currentTime > 5 ? v.currentTime : c && c.at || 0;
         var what = why === 'dead' ? 'This release stopped sending' : why === 'nopeers' ? 'Nobody is sharing this release' :
             why === 'nofiles' ? 'This release has no video in it' : why === 'nolink' ? "This release couldn't be fetched" : why === 'other' ? 'This release is a different film with the same name' :
+            why === 'codec' ? "This release is in an old video format that can't be played here" :
             'This release is too slow to play';
         console.log('Ruby swarm', why, c && c.hash, 'at', Math.round(at), 'next:', next && next.Title);
         if (c) report(c, why);
@@ -226,6 +228,8 @@
         rubySwap.toAny(list, SWAP_SECS, why, function (r) { c.tried = c.tried.concat(marks(r)); }).catch(function (e) {
             console.log('Ruby swarm', 'no release could be opened:', e.message);
             if (current !== c || !Lampa.Player.opened()) return;
+            // nothing on the screen to go on with: say so there (it said "Starting…" for good)
+            if (!rubySwap.onScreen()) return rubyCompat.fail('No release of this title could be opened right now. Try again later.');
             Lampa.Noty.show('No other release could be opened right now');
             c.exhausted = true;
             begin({ url: rubySwap.stream() });
@@ -343,7 +347,7 @@
     // Windows PC and 44 s when tried again (2026-10-20), while its other 1080p release was never tried.
     function unopened(url, why) {
         var m = /\/gst\/([0-9a-f]{40})\//i.exec(url || ''), c = current;
-        if (!c || !m || c.hash && c.hash !== m[1].toLowerCase() || why !== 'other' && c.switches >= MAX_SWITCHES || !nextRelease(why)) return false;
+        if (!c || !m || c.hash && c.hash !== m[1].toLowerCase() || !isFree(why) && c.switches >= MAX_SWITCHES || !nextRelease(why)) return false;
         c.hash = m[1].toLowerCase();
         switchRelease(why);
         return true;

@@ -129,7 +129,8 @@
     }
 
     // next(t): the stream the player is given next starts at t (swap.js, a switch of release while playing)
-    window.rubyStartAt = { next: function (t) { at = native = t > 0 ? t : 0; } };
+    // at(): where the stream being opened starts (swap.js, when the player has no video yet to ask)
+    window.rubyStartAt = { next: function (t) { at = native = t > 0 ? t : 0; }, at: function () { return at; } };
 
     var timer = setInterval(function () {
         if (!window.Lampa || !Lampa.Player || !Lampa.Player.listener || !Lampa.Storage || !Lampa.Timeline) return;

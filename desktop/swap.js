@@ -57,8 +57,20 @@
         });
     }
 
+    // The <video> on the player's screen. None before its first stream is given to it: a release the server couldn't
+    // open (compat.js) is switched before that, and Lampa's video() is then empty, or the last film's, which isn't on
+    // the page any more
+    function onScreen() {
+        return Lampa.PlayerVideo.render().find('.player-video__display').children().length ? Lampa.PlayerVideo.video() : null;
+    }
+    // where it is, or where it was to start (startat.js) while nothing is loaded
+    function place() {
+        var v = onScreen();
+        return v && (v.currentTime > 0 || v.readyState > 1) ? v.currentTime : window.rubyStartAt ? rubyStartAt.at() : 0;
+    }
+
     function apply(p, at, release, why, announced) {
-        var old = stream, m = RE.exec(old), v = Lampa.PlayerVideo.video();
+        var old = stream, m = RE.exec(old), v = onScreen();
         if (!Lampa.Player.opened() || !m) return false;
         if (!announced) send({ type: 'swapping', release: release, why: why });
         console.log('Ruby swap', why, m[1].slice(0, 8), '->', p.hash.slice(0, 8), 'at', Math.round(at),
@@ -67,7 +79,9 @@
         if (window.rubyStartAt) rubyStartAt.next(at);
         // player.js passes Safari's late subtitle tracks on once per <video>: this one gets new tracks
         if (v) v._rubySubsSeen = false;
-        Lampa.PlayerVideo.destroy(true, true);
+        // nothing to keep: Lampa makes one (it kept "none" until 2026-12-25, and url() stopped on it: every release
+        // after one that couldn't be opened failed the same way)
+        Lampa.PlayerVideo.destroy(true, !!v);
         Lampa.PlayerVideo.url(p.url, true);
         stream = p.url;
         // the old torrent stops downloading on the home server (Lampa drops only the one it opened, when it closes),
@@ -87,9 +101,9 @@
     // when it is that release and the player still plays the same stream, within READY_MS
     var READY_MS = 180000;
     function ready(release, secs) {
-        var v = Lampa.PlayerVideo.video(), k = keyOf(release);
+        var at = place(), k = keyOf(release);
         if (early && early.key === k && early.stream === stream && Date.now() - early.at < READY_MS) return;
-        var e = early = { key: k, stream: stream, at: Date.now(), t: v ? v.currentTime : 0, promise: prepare(release, v ? v.currentTime : 0, secs) };
+        var e = early = { key: k, stream: stream, at: Date.now(), t: at, promise: prepare(release, at, secs) };
         e.promise.catch(function () { if (early === e) early = null; });
         console.log('Ruby swap', 'readying', release.Title);
     }
@@ -98,15 +112,14 @@
     // out first: the watchers of the old stream (swarm.js, compat.js) stand down while the next one is readied,
     // which can take minutes for a cold torrent; 'failed' when it can't be
     function to(release, secs, why) {
-        var v = Lampa.PlayerVideo.video(), from = stream, at = v ? v.currentTime : 0, e = early;
+        var from = stream, at = place(), e = early;
         send({ type: 'swapping', release: release, why: why });
         var readied = e && e.key === keyOf(release) && e.stream === stream && Date.now() - e.at < READY_MS;
         early = null;
         return (readied ? e.promise : prepare(release, at, secs)).then(function (p) {
-            var now = Lampa.PlayerVideo.video();
             if (stream !== from || !Lampa.Player.opened()) throw new Error('the player moved on');
             // where the video is by now, moved onto the new release's time
-            if (!apply(p, Math.max((now ? now.currentTime : at) + (p.shift || 0), 0), release, why, true)) throw new Error('not applied');
+            if (!apply(p, Math.max(place() + (p.shift || 0), 0), release, why, true)) throw new Error('not applied');
             return p;
         }).catch(function (e) {
             if (stream === from && Lampa.Player.opened()) send({ type: 'failed', url: from, release: release, why: why });
@@ -173,7 +186,7 @@
     // follow(fn): fn({ type: 'swapping' | 'swapped' | 'failed', url, hash, old, release, why })
     // moveUrl(url): that stream in the release switched to (warm.js warms the next episode there)
     window.rubySwap = { prepare: prepare, apply: apply, to: to, toAny: toAny, ready: ready, moveUrl: moveUrl, follow: function (f) { followers.push(f); },
-        stream: function () { return stream; } };
+        onScreen: onScreen, stream: function () { return stream; } };
 
     var timer = setInterval(function () {
         if (!window.Lampa || !Lampa.Player || !Lampa.Player.listener || !Lampa.PlayerVideo || !Lampa.Torserver) return;

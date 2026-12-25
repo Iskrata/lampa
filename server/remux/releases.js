@@ -19,7 +19,7 @@ const PLAYED_S = 120;
 // this server's download at that moment: Desperate Housewives S2's two 1080p packs had played for the title,
 // then one slow minute each banned them for good and S2E12 had nothing left. Dead (nothing sent for 25 s while
 // a tracker still lists it) is a stronger sign. No video in it doesn't change: kept. Unknown reasons: a day.
-const HOUR = 3600e3, FAIL_KEEP_MS = { slow: 6 * HOUR, nopeers: 6 * HOUR, dead: 24 * HOUR, nofiles: Infinity };
+const HOUR = 3600e3, FAIL_KEEP_MS = { slow: 6 * HOUR, nopeers: 6 * HOUR, dead: 24 * HOUR, nofiles: Infinity, codec: 30 * 24 * HOUR };
 // A release that stalls again and again, out for longer each time. 6 h each time let two thin packs stay "played
 // first": they took 57 % of the month's stalls (191 segments waited over 3 s for, 2026-11-20 to 12-20), on 7 and 3
 // days, and 64 of 82 picks still began with them, as 120 s without a long wait made them "played" again

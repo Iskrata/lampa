@@ -764,6 +764,17 @@ for it on 2026-10-20, after Spider-Man No Way Home wouldn't load on a phone: the
     stop: a Windows PC got Desperate Housewives' S1 pack (a0191e41) for S1E15 from Continue watching, the probe
     had too little in 90 s, and the other 1080p release was never tried. The same file opened in 44 s when tried
     again from the server that evening (1-2 peers for its first 20 s, then 4-16 Mbit/s).
+  - **A format no browser plays** (2026-12-25): the master's 500 says "video codec not playable" (mpeg4 of old
+    DivX/XviD rips) or "no video stream". Also `unopened`, reason `codec`: the next release, at no cost to
+    `MAX_SWITCHES`, and the server doesn't offer that torrent for 30 days. Before, it stopped on the error screen.
+  - **The player has no `<video>` yet** when the first release can't be opened. swap.js told Lampa to keep it all the
+    same, so none was made and every next release failed on `canPlayType` of undefined ("none of 3 could be opened",
+    then "Starting…" for good); after an earlier film in the same page Lampa's `video()` is that film's, no longer on
+    the page. Now `rubySwap.onScreen()` says whether there is one, and the place to go on from is where the start was
+    to resume (`rubyStartAt.at()`), not 0:00. When none can be opened the screen says so. Checked 2026-12-25 with the
+    first master answered as an mpeg4 file (Knives Out): Chrome went on in the next release at 1500 s, iPhone 17
+    simulator (iOS 27 Safari) from one tap on Play; a switch in mid-film kept its `<video>` (1502.7 → 1505.8 s).
+  - **The error screen has a Close button** (compat.js `closeButton`, not on TVs): a phone had nothing to press.
   - Switching closes the player, then Lampa's file list through its Back (which drops the old torrent),
     then opens the next release with Play's flow (`rubyPlay.play`), which picks the same file.
 - **Checked 2026-10-20** in the built-in browser (Chromium), against the home server:

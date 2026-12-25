@@ -106,6 +106,20 @@
         Lampa.PlayerVideo.listener.send('error', { error: text, fatal: true });
     }
 
+    // Lampa's error screen (TV static with the reason) had nothing to press on a phone, and Ruby opened from a phone's
+    // home screen has no browser Back either (2026-12-25). A TV's remote has Back.
+    function closeButton() {
+        var box = Lampa.PlayerVideo.render().find('.player-video__noise-box')[0];
+        if (!box || Lampa.Platform.tv() || box.querySelector('.ruby-error__close')) return;
+        var b = document.createElement('div');
+        b.className = 'ruby-error__close';
+        b.textContent = 'Close';
+        b.style.cssText = 'display:inline-block;margin-top:1.4em;padding:.7em 2em;border-radius:.4em;font-size:1.2em;font-weight:600;color:#000;background:#fff;cursor:pointer;pointer-events:auto';
+        // a click on the player itself is play/pause
+        b.addEventListener('click', function (e) { e.stopPropagation(); Lampa.Player.close(); });
+        box.appendChild(b);
+    }
+
     var watch = 0, current = null;
     function stopWatching() { clearInterval(watch); watch = 0; current = null; }
 
@@ -195,6 +209,8 @@
                 if (/the torrent sent too little/.test(res.body || '')) return { unopened: 'slow' };
                 // another film of this name (server/remux/pick.js sameFilm): the next release
                 if (res.status === 409 && /^another film/.test(res.body || '')) return { unopened: 'other' };
+                // no video in the file, or one no browser plays (MPEG-4 of old rips): it never will be, the next release
+                if (/video codec not playable|no video stream/.test(res.body || '')) return { unopened: 'codec' };
                 return { error: 'The server couldn\'t play this file: ' + (res.body || 'error ' + res.status).slice(0, 200) + '. Pick another release.' };
             }, function () { return { url: src }; }).then(function (o) {
                 if (c && c !== current) return;
@@ -203,6 +219,7 @@
                     console.log('Ruby compat', 'the server couldn\'t open the file:', o.unopened);
                     if (window.rubySwarm && rubySwarm.unopened(src, o.unopened)) return stopWatching();
                     if (o.unopened === 'other') return fail('Every release found for this title is a different film with the same name.');
+                    if (o.unopened === 'codec') return fail('This title is only there in an old video format that can\'t be played here.');
                     return fail(o.h ? 'The server didn\'t open the file in ' + MASTER_MS / 1000 + ' s: ' + why(o.h, false, false, true) :
                         'The server couldn\'t open the file: the torrent sent too little to read. Pick another release.');
                 }
@@ -409,7 +426,7 @@
     function video() { var v = spare; spare = null; return v; }
     ['touchend', 'click', 'keydown'].forEach(function (e) { document.addEventListener(e, ready, true); });
 
-    window.rubyCompat = { caps: caps, playable: playable, decodes: decodes, video: video, showsHdr: showsHdr };
+    window.rubyCompat = { caps: caps, playable: playable, decodes: decodes, video: video, showsHdr: showsHdr, fail: fail };
 
     var t = setInterval(function () {
         if (!window.Lampa || !Lampa.Player || !Lampa.PlayerVideo || !Lampa.Storage || !Lampa.Platform) return;
@@ -431,6 +448,7 @@
         // 2026-11-15 20:33 UTC: segments came back to back at that rate, buffered stuck 0.5 s past the resume
         // point, the error after ~55 s, twice; "couldn't play this release's HEVC video" on screen, though the
         // same Mac had played that file the day before.
+        Lampa.PlayerVideo.listener.follow('error', function (e) { if (e.fatal) setTimeout(closeButton, 0); });   // once Lampa has drawn it
         Lampa.PlayerVideo.listener.follow('error', function (e) {
             if (!current || !e.fatal || e.ruby || !current.codecs) return;
             var c = current;
