@@ -778,7 +778,8 @@ for it on 2026-10-20, after Spider-Man No Way Home wouldn't load on a phone: the
     to resume (`rubyStartAt.at()`), not 0:00. When none can be opened the screen says so. Checked 2026-12-25 with the
     first master answered as an mpeg4 file (Knives Out): Chrome went on in the next release at 1500 s, iPhone 17
     simulator (iOS 27 Safari) from one tap on Play; a switch in mid-film kept its `<video>` (1502.7 → 1505.8 s).
-  - **The error screen has a Close button** (compat.js `closeButton`, not on TVs): a phone had nothing to press.
+  - **The error screen has a Close button** (compat.js `closeButton`, not on TVs): a phone had nothing to press. Checked
+    2026-12-25 with every release refused, iPhone 17 simulator: the reason, Close tapped, back on the title page.
   - Switching closes the player, then Lampa's file list through its Back (which drops the old torrent),
     then opens the next release with Play's flow (`rubyPlay.play`), which picks the same file.
 - **Checked 2026-10-20** in the built-in browser (Chromium), against the home server:
