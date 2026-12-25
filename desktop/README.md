@@ -46,6 +46,8 @@ see "Touch devices and phones".
 | `airhdr.js` | `rubyAirHdr`: an HDR film AirPlayed from a screen without HDR changes to a stream with subtitle tracks while it is on the TV (a setting, off by default) |
 | `compat.js` | `rubyCompat`: plays on this device or says why: releases it can't decode left out, HDR it can't show as the video playlist, a tap readies the player's `<video>` (Safari), a stuck start ends in an error |
 | `presence.js` | who's watching now, in the top bar (the shared `./sync/` folder) |
+| `welcome.js` | a new profile's first page: a short guide in the host's words (`window.lampa_welcome`) |
+| `snow.js` | snow over the menus, 1 December to 6 January, never over a film |
 
 Torrents play in the browser through `server/remux` (its README): any file becomes HLS on the server, so an
 MKV with HEVC and E-AC3 plays in Safari and Chrome, with subtitles, and AirPlays.
@@ -163,6 +165,24 @@ Not Disney: the Disney fandom wiki answers a browser loading its images from ano
 (404 for a cross-site image request, 403 for a browser user agent; curl with its own user agent gets through). The choice is the image URL (`img` in the
 profile), shared with the rest of `profiles.json`; without one, the face on the profile's colour. Profiles
 saved before then hold a TMDB cast-portrait path (`/abc.jpg`), which `rubyAvatars.url` still resolves.
+
+**20 profiles at most** (`MAX`, 10 until 2026-12-25). At the limit the picker simply has no Add Profile. The home
+server had reached 10, so nobody new could have joined.
+
+### Welcome guide
+
+`welcome.js` (2026-12-25): a new profile's first page opens on a card with a few lines about what this is. Why: the
+server's log of one new viewer's two visits. They closed Vanilla Sky 4 s after Play, 17 s before it was ready.
+- **The words are the host's:** `window.lampa_welcome = { since, title, lines: [{ icon, title, text }], button }` in its
+  init script, like `lampa_brand`. `{name}` in the title is the profile's name. Without it nothing shows.
+- **Who gets it:** profiles made after `since` (the time is in the profile's id), until the button, Enter or Esc is
+  pressed. `ruby_welcomed` belongs to the profile, so another device doesn't show it again, and a reload before
+  it was closed does. Not on TVs, whose picker doesn't open either.
+- **Keys stop at the guide,** the closing key's release included: Lampa acts on `keyup`, and Enter opened the title
+  behind it in the first version.
+
+Checked 2026-12-25 in the dev server, WebKit at 390×844 and Chrome at 1440×900: add a profile, pick it, guide, reload
+(still there), close it, reload (gone), and a second browser on the same profile (none).
 
 ## My List
 
@@ -1316,6 +1336,22 @@ What made scrolling laggy in Safari, and what replaced it:
   chips, torrent rows. The top bar is nearly opaque once scrolled, so it has no blur either.
 - **Title hero.** It follows the page scroll by copying Lampa's own transform and CSS transition, so
   there's no `requestAnimationFrame` loop reading styles every frame.
+
+### Snow
+
+`snow.js` (2026-12-25), 1 December to 6 January by the device's clock. 32 small elements (16 on phones) that move by
+`transform` and `translate` only, so the compositor moves them and no script, layout or paint runs.
+- **Never over a film:** it is under the player (`z-index` 45 to its 50), and off the page while the player is open.
+- **Off while a sheet is open** (Settings, menus): their blurred background would be worked out again every frame.
+- **Stops when nobody is there:** faded out and paused after a minute without input or when another window is in front.
+- Not with "reduce motion", not on TVs.
+
+Measured 2026-12-25 on an M3 Pro, headless WebKit (Playwright) and Chrome at 1440×900 @2x, snow on and off in turns:
+idle 59-60 fps with and without; scrolling 50-59 fps with, 53-58 without in WebKit, 46-60 with, 58-60 without in
+Chrome (the 46 is one run of three). CPU of all the browser's processes with the page at rest: WebKit 32 % of a core
+with, 22-32 % without; Chrome 62 % with, 34-59 % without. 16 flakes instead of 32, or no sideways sway, changed little:
+the cost is the screen being redrawn at all, hence the stop above. The Mac was busy (load average 80-270), so read
+these as "small", not as exact. Not measured in the real Safari or on an iPhone.
 
 ### A start that froze the page, then killed it (the Trakt plugin, 2026-10-20)
 

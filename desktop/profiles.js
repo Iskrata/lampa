@@ -23,9 +23,9 @@
     // on every device, instead of one set per browser shared by whoever uses it
     var SETTINGS = ['subtitles_start', 'subtitles_lang', 'ruby_anime_audio', 'playlist_next', 'ruby_hero_trailers', 'ruby_trailer_sound', 'ruby_language'];
     var LANGS = ['en', 'bg'];
-    OWN = OWN.concat(SETTINGS);
+    OWN = OWN.concat(SETTINGS, ['ruby_welcomed']);   // ruby_welcomed: this person closed the welcome guide (welcome.js)
     var SHARED = ['trakt_client_id', 'trakt_client_secret'];
-    var MAX = 10;
+    var MAX = 20;   // was 10: full on 2026-12-25, and Add Profile had gone without a word
     // per profile, but rebuilt on their own: not worth uploading. activity (the screen Lampa is on) and
     // trakt_last_card are this page's own: uploaded, every start found the server's copy "changed" (the last
     // page wrote them closing) and reloaded the page to Home, dropping a link to a title (2026-10-20)
