@@ -35,6 +35,12 @@
         'body.ruby-title .full-start-new__title.has-logo{font-size:1em;text-shadow:none}',
         'body.ruby-title .full-start-new__tagline{font-size:1.15em;opacity:.85}',
         'body.ruby-title .full-start-new__head,body.ruby-title .full-start-new__details{text-shadow:0 1px 3px rgba(0,0,0,.6)}',
+        // the dot between two facts goes with the second one: Lampa's is an item of its own, so a line that wrapped
+        // ended in one. At the start of a line it is in the strip cut off on the left
+        'body.ruby-title .full-start-new__details:not(.trakt)>.full-start-new__split{display:none}',
+        'body.ruby-title .full-start-new__details:not(.trakt):not(.ruby-resume-line){margin-left:-1.6em;-webkit-clip-path:inset(-1em -1em -1em 1.6em);clip-path:inset(-1em -1em -1em 1.6em)}',
+        'body.ruby-title .full-start-new__details:not(.trakt):not(.ruby-resume-line)>span{position:relative;margin-left:0;margin-right:0;padding-left:1.6em}',
+        'body.ruby-title .full-start-new__details:not(.trakt):not(.ruby-resume-line)>span:before{content:"●";position:absolute;left:.65em;top:.45em;font-size:.7em}',
         'body.ruby-title .full-start-new .ruby-trailer__mute{right:3.5%;bottom:2em}',
         // the host's tmdb-networks plugin pulls its row of network logos up 3em, under Lampa's TV buttons; here that
         // is above its row's top, where only the bottom few px of the logos were painted (2026-10-23, Rick and Morty)
@@ -174,7 +180,7 @@
     function setBackdrop(item) {
         bg.classList.remove('show');
         if (!item.backdrop_path) return;
-        var src = Lampa.TMDB.image('t/p/original' + item.backdrop_path), img = new Image();
+        var src = Lampa.TMDB.image('t/p/w1280' + item.backdrop_path), img = new Image();
         img.onload = function () { if (current === item) { bg.style.backgroundImage = 'url(' + src + ')'; bg.classList.add('show'); } };
         img.src = src;
     }
@@ -212,6 +218,8 @@
         style.id = 'ruby-title';
         style.textContent = CSS;
         document.head.appendChild(style);
+        // Lampa's "In detail" and "date of release" (a literal translation)
+        Lampa.Lang.add({ full_detail: { en: 'About' }, full_date_of_release: { en: 'Release date' } });
         watchHover();
         Lampa.Listener.follow('full', function (e) {
             if (e.type === 'complite' && e.data && e.data.movie && e.object && e.object.activity)
@@ -227,7 +235,7 @@
     }
 
     var t = setInterval(function () {
-        if (!window.Lampa || !Lampa.Listener || !Lampa.Activity || !Lampa.Player || !Lampa.TMDB ||
+        if (!window.Lampa || !Lampa.Listener || !Lampa.Activity || !Lampa.Player || !Lampa.TMDB || !Lampa.Lang ||
             !window.rubyDesktop || !rubyDesktop.logo || !window.rubyTrailer) return;
         clearInterval(t);
         start();

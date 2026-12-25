@@ -32,6 +32,8 @@
         '.player-video__loader{background-color:transparent!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}',
         // Lampa's splash picture stays (it fades it out itself), just never seen
         '.welcome{background:#000!important}',
+        // nor its progress ("Preparation", "Prepare ready"), which showed when the intro ended before the app was up
+        '.lp-step,.lp-status{display:none!important}',
         '.ruby-intro{position:fixed;top:0;right:0;bottom:0;left:0;z-index:100000;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}',
         '.ruby-intro__mark{position:relative;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Helvetica,Arial,sans-serif;font-weight:900;' +
             'font-size:17vw;font-size:min(17vw,30vh);letter-spacing:-.03em;line-height:1;text-transform:uppercase;white-space:nowrap;' +

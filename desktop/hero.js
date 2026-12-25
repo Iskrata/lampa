@@ -114,7 +114,7 @@
             idx = (i + list.length) % list.length;
             var item = list[idx], year = (item.release_date || item.first_air_date || '').slice(0, 4);
             front = 1 - front;
-            bgs[front].style.backgroundImage = 'url(' + Lampa.TMDB.image('t/p/original' + item.backdrop_path) + ')';
+            bgs[front].style.backgroundImage = 'url(' + Lampa.TMDB.image('t/p/w1280' + item.backdrop_path) + ')';
             bgs[front].classList.add('show');
             bgs[1 - front].classList.remove('show');
             [].forEach.call(dots.children, function (d, n) { d.classList.toggle('active', n === idx); });

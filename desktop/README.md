@@ -591,6 +591,13 @@ as search opens; no source tabs (TMDB / CUB / TraktTV / AI Assistant) and no his
 one list, best match first; before anything is typed, "Trending today" (TMDB `trending/all/day`, posters, a
 click opens the title), and the last search's results are hidden while the box is empty.
 
+## Picture sizes
+
+TMDB's pictures, 6 titles measured on 2026-12-25: a backdrop's original is 1.2-1.9 MB, w1280 0.15-0.33 MB; title logos are up to
+4320 px wide, one 5.4 MB (0.5 MB at w1280, 0.11 MB at w500). Computers get original backdrops (`sharpImages` turns every w1280 into
+it) and logos up to w1280; phones (shorter side under 600 px) w1280 backdrops, a little soft on a 3x screen, and w500 logos.
+Lampa's own `w1280//<file>` is asked for as `w1280/<file>`: computers loaded the same backdrop twice.
+
 ## Episodes
 
 `episodes.js`: a series' title page lists its episodes as on Netflix: "Episodes", a season picker (a native
@@ -612,6 +619,10 @@ dark panel with a spinner, after the player closed. A row now starts once a seco
 (the home server's TorrServer and remux through SSH): Breaking Bad S1E2, click and `hover:enter` together, one
 `Torrent.start`, and Back from the player left no window (`.modal` 0, controller `full_start`); the same with
 the Play button.
+
+Since 2026-12-25 the season you're in starts at the episode before yours: the earlier ones are behind "Show episodes 1–13"
+(from three on; The Rookie S8E15 was 14 rows down). The page isn't scrolled for you. What was opened stays open when progress
+is saved, which fills the list again. Windows from 1100 px show two columns (one filled about half of 1440 px).
 
 ## Dead swarms
 

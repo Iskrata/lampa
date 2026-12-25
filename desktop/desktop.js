@@ -283,14 +283,19 @@
     // On computers: posters/stills at w342 at least (a card is ~150 px wide = ~300 device px on Retina;
     // w500 doubled the decoded memory - measured ~550 MB of posters after a few minutes of scrolling in
     // Safari, with freezes growing to 150+ ms - and w780 was ~4x the pixels) and every
-    // w1280+ image at the original file (backdrops up to 3840x2160). Lampa.TMDB is the object app.min.js
+    // w1280+ image at the original file (backdrops up to 3840x2160). On phones a backdrop stays at w1280: the original is
+    // 1.2-1.9 MB each, w1280 0.15-0.33 MB (6 titles, 2026-12-25), and the billboard shows several over a phone's data;
+    // a little softer on a 3x screen. Logos (.png) stay at the size asked for. Lampa.TMDB is the object app.min.js
     // calls itself (var TMDB$1 = {api, key, image, broken}; exported as TMDB), so wrapping image() covers all.
+    function phone() { return Math.min(screen.width, screen.height) < 600; }
     function sharpImages() {
         var image = Lampa.TMDB.image;
         Lampa.TMDB.image = function (path) {
             if (factor() && typeof path === 'string') {
-                path = path.replace(/t\/p\/w(\d+)\//, function (m, w) {
-                    return +w >= 1280 ? 't/p/original/' : +w < 342 ? 't/p/w342/' : m;
+                // Lampa joins '/' and a path that starts with one: the same picture was loaded twice, under two addresses
+                path = path.replace(/t\/p\/w(\d+)\/+/, function (m, w) {
+                    m = 't/p/w' + w + '/';
+                    return +w >= 1280 ? (phone() || /\.png$/.test(path) ? m : 't/p/original/') : +w < 342 ? 't/p/w342/' : m;
                 });
             }
             return image.apply(this, [path].concat([].slice.call(arguments, 1)));
@@ -354,13 +359,14 @@
                 var v = m[2].split(',').map(parseFloat);
                 return (m[1] ? v[13] : v[5]) || 0;
             },
-            // the title's logo (transparent PNG, English or language-less) from TMDB /images, or null; cached
+            // the title's logo (transparent PNG, English or language-less) from TMDB /images, or null; cached. No wider than
+            // it is shown: originals go up to 4320 px, one of them 5.4 MB (0.11 MB at w500; 2026-12-25)
             logo: function (item, done) {
                 var k = rubyDesktop.kind(item) + item.id;
                 if (k in logos) return done(logos[k]);
                 rubyDesktop.tmdb(rubyDesktop.kind(item) + '/' + item.id + '/images?include_image_language=en,null', function (j) {
                     var l = j && j.logos && j.logos.filter(function (x) { return x.file_path.slice(-4) === '.png'; })[0];
-                    logos[k] = l ? Lampa.TMDB.image('t/p/original' + l.file_path) : null;
+                    logos[k] = l ? Lampa.TMDB.image('t/p/' + (phone() ? 'w500' : l.width > 1280 ? 'w1280' : 'original') + l.file_path) : null;
                     done(logos[k]);
                 });
             },
