@@ -505,6 +505,8 @@ const server = http.createServer((req, res) => {
     handle(req, res).catch(async e => {
         const h = /\/gst\/([0-9a-f]{40})\//i.exec(req.url);
         console.error(req.url, e.message, e.message === 'timeout' && h ? `(${await swarm(h[1])})` : '');
+        // (handing over: closed without an answer, so Caddy asks the new process, as in shutdown)
+        if (draining && !res.headersSent) return req.socket.destroy();
         if (!res.headersSent) send(res, 500, e.message); else res.end();
     });
 }).listen(cfg.port, cfg.host, () => console.log(`lampa-remux on ${cfg.host}:${cfg.port}, TorrServer ${cfg.torrserver}, cache ${cfg.cache}`));

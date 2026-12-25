@@ -30,8 +30,8 @@ const AHEAD = 30, BEHIND = 40, WAIT_MS = 90000, JUMP = 6, SLACK_S = 0.05;
 // ffmpeg runs per file: more than there are places it is watched at, or they take each other's (four players with 3 runs:
 // 83 starts in 34 s, 2026-12-25); a run copies the video and encodes only the sound. A run whose own viewer has NEAR
 // segments ahead gives way while another viewer of the file waits for the torrent. A viewer not heard of for GONE_MS
-// doesn't count any more (server.js IDLE_DROP_MS)
-const RUNS = 6, NEAR = 15, GONE_MS = 2 * 3600e3;
+// doesn't count any more (server.js IDLE_DROP_MS), nor after ELSE_MS for whose the written start is (started)
+const RUNS = 6, NEAR = 15, GONE_MS = 2 * 3600e3, ELSE_MS = 10 * 60e3;
 // these ask for segments too without watching: /gst/warm (`now`: a player waits for that start) and the next episode
 // (prefetch)
 const HELPERS = ['warm', 'now', 'next'];
@@ -90,9 +90,10 @@ class Run {
     // about to write segment n
     makes(n) { return this.live() && n >= this.job.cur && n <= this.job.cur + JUMP; }
     viewers() { return [...this.s.viewers.values()].filter(v => v.run === this); }
-    // the place it runs ahead of: the furthest viewer's
+    // the place it runs ahead of: the furthest viewer's. A warm-up's too while it waits for a segment, or it waits for a run
+    // held back (68 s in the simulator, 2026-12-25) - `warm` unless someone waits elsewhere in the file
     place() {
-        const all = this.viewers(), people = all.filter(v => !v.helper);
+        const all = this.viewers(), people = all.filter(v => !v.helper || (v.waits && (v.id === 'now' || !this.s.waitsBeside(this))));
         return Math.max(...(people.length ? people : all).map(v => v.at), all.length ? 0 : this.job ? this.job.start : 0);
     }
     fill() { for (const v of this.viewers()) this.s.fill(v); }
@@ -340,8 +341,10 @@ class Session {
             }
             const run = this.make(v, n);
             // (a run taken from this viewer won't make it: an answer now, the player asks again)
-            await this.until(() => this.has(n) || v.run !== run, WAIT_MS);
-            if (!this.has(n)) throw new Error('its run went elsewhere');
+            // (nor one that ended while handing over: started just before, its ffmpeg reads from this process, which doesn't
+            // listen any more. The next request goes to the new one. A test on 2026-12-25: 15 s without video)
+            await this.until(() => this.has(n) || v.run !== run || (this.draining && !run.live()), WAIT_MS);
+            if (!this.has(n)) throw new Error(v.run !== run ? 'its run went elsewhere' : 'its run ended at the handover');
             got();
             return this.file(n);
         } finally { v.waits--; this.flow(); }
@@ -381,9 +384,10 @@ class Session {
 
     // the player's start is there (startup.js): the first segment this viewer asked for, or, before it asked, one a warm-up
     // made since it opened the film (Safari gets the stream only then, desktop/compat.js started). Not one another device had
+    // (nobody else on this file, or a page that doesn't say who it is: anything written is its own)
     started(who) {
         const v = this.viewers.get(who);
-        if (!v || !v.opened) return !!this.wrote;   // (a page that doesn't say who it is)
+        if (!v || !v.opened || !this.watching(ELSE_MS).some(x => x !== v)) return !!this.wrote;
         return v.asked ? !!v.got : (this.warmedAt || 0) >= v.opened;
     }
 
@@ -419,7 +423,7 @@ class Session {
     // runs of viewers not heard of for `ms` stop; their place stays (place, prune) until GONE_MS
     idle(ms) {
         for (const v of [...this.viewers.values()]) {
-            const quiet = Date.now() - v.used;
+            const quiet = v.waits ? 0 : Date.now() - v.used;   // (one still waiting for a segment isn't gone)
             if (quiet > ms) this.follow(v, null);
             if (quiet > GONE_MS) this.viewers.delete(v.id);
         }
@@ -439,7 +443,8 @@ class Session {
             if (this.delay == null && p.delay != null) this.delay = p.delay;
             // (one behind it that isn't there was pruned: that run won't make it again. A test on 2026-12-25: the player
             // waited 20 s, until it asked again after the other process had ended)
-            return (p.runs || [p]).some(r => n >= r.cur && n <= r.upto);
+            // One behind may be on its way into place (rename)
+            return (p.runs || [p]).some(r => n >= Math.max(r.start, r.cur - 1) && n <= r.upto);
         } catch (e) { return false; }
     }
 
@@ -456,10 +461,13 @@ class Session {
         } catch (e) { /* the next beat */ }
     }
 
+    // does a player wait for a segment another run makes?
+    waitsBeside(run) { return [...this.viewers.values()].some(v => v.waits && (!v.helper || v.id === 'now') && v.run !== run); }
+
     // how far past its viewer a run may be
     ahead(run) {
         if (this.draining) return DRAIN_AHEAD;
-        for (const v of this.viewers.values()) if (v.waits && (!v.helper || v.id === 'now') && v.run !== run) return NEAR;
+        if (this.waitsBeside(run)) return NEAR;
         if (swarm.othersWait(this.m.hash.toLowerCase())) return AHEAD;
         return Math.max(AHEAD, this.room());
     }
@@ -670,7 +678,9 @@ class Session {
     said(who) { return who ? `said-${who}-` : 'said-'; }
     newPlayer(who, from) {
         // (from: the device the page is on, for heartbeats that don't name the viewer)
-        Object.assign(this.viewer(who), { from, used: Date.now(), opened: Date.now(), left: false, asked: false });
+        // (opened: the page reads the master before the player does, and the start may be made in between)
+        const v = this.viewer(who);
+        Object.assign(v, { from, used: Date.now(), opened: v.opened && !v.asked ? v.opened : Date.now(), left: false, asked: false });
         const mine = new RegExp(`^${this.said(who)}(sub\\d+|os[a-z]{2}|mt[a-z]{2})-`);
         try { for (const f of fs.readdirSync(this.dir)) if (mine.test(f)) fs.rmSync(path.join(this.dir, f), { force: true }); } catch (e) { /* none */ }
     }
