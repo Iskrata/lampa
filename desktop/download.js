@@ -132,7 +132,12 @@
     function paint() {
         clearTimeout(timer);
         if (!current || !document.body.contains(current.button)) return (current = null);
-        var list = forCard(current.card), going = list.filter(busy)[0], ready = list.filter(function (j) { return j.state === 'ready'; });
+        var list = forCard(current.card);
+        // a film with nothing to play (play.js later) has nothing to download either, but for a copy made earlier
+        var none = !!current.nothing && !list.length;
+        current.button.classList.toggle('hide', none);
+        if (none) rubyPlay.passFocus(current.button);
+        var going = list.filter(busy)[0], ready = list.filter(function (j) { return j.state === 'ready'; });
         var text = going ? label(going).replace(/^S\d+ E\d+ · /, '') : ready.length ? (ready.length > 1 ? ready.length + ' ready' : 'Ready to save') : 'Download';
         current.button.querySelector('span').textContent = text;
         if (going) timer = setTimeout(function () { refresh(paint); }, POLL_MS);
@@ -147,10 +152,18 @@
         var play = buttons.querySelector('.button--play');
         buttons.insertBefore(b, play ? play.nextSibling : buttons.firstChild);
         $(b).on('hover:enter', function () { refresh(function () { paint(); menu(card); }); });
-        current = { card: card, button: b };
+        show(card, b);
+    }
+
+    function show(card, button) {
+        current = { card: card, button: button };
         refresh(paint);
-        // a film not out at home yet: greyed like Play (play.js later); a click still says why
-        rubyPlay.later(card, function (v) { if (v) b.classList.add('ruby-later'); });
+        if (kindOf(card) === 'movie') rubyPlay.later(card, function (why) { nothing(card, why); });
+    }
+    function nothing(card, why) {
+        if (!current || current.card.id !== card.id || kindOf(card) !== 'movie') return;
+        current.nothing = why;
+        paint();
     }
 
     function init() {
@@ -165,13 +178,14 @@
             root = root.jquery ? root[0] : root;
             if (card && card.id) addButton(card, root);
         });
+        Lampa.Listener.follow('ruby_later', function (e) { nothing(e.movie, e.why); });
         // back to an already-built title page: its button is current again
         Lampa.Listener.follow('activity', function (e) {
             if (e.type !== 'start' || e.component !== 'full' || !e.object || !e.object.activity) return;
             var root = e.object.activity.render(true);
             root = root.jquery ? root[0] : root;
             var b = root.querySelector('.button--ruby-download');
-            if (b && e.object.card) { current = { card: e.object.card, button: b }; refresh(paint); }
+            if (b && e.object.card) show(e.object.card, b);
         });
     }
 

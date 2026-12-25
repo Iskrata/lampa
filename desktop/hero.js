@@ -129,11 +129,9 @@
             body.querySelector('.ruby-hero__text').textContent = item.overview;
             var play = body.querySelector('.ruby-hero__btn--play');
             play.addEventListener('click', function () { openTorrents(item); });
-            // a film not out at home yet: "Out 17 Nov", greyed (play.js later); a click still says why
-            if (window.rubyPlay && item.media_type !== 'tv') rubyPlay.later(item, function (v) {
-                if (!v || list[idx] !== item) return;
-                play.innerHTML = rubyIcons.svg('play') + rubyPlay.laterLabel(v);
-                play.classList.add('ruby-later');
+            // a film with nothing to play: a message in Play's place (play.js later)
+            if (window.rubyPlay && item.media_type !== 'tv') rubyPlay.later(item, function (why) {
+                if (why && list[idx] === item) rubyPlay.inPlace(play, why);
             });
             var info = body.querySelector('.ruby-hero__btn--info');
             info.addEventListener('click', function () { rubyDesktop.openFull(item); });

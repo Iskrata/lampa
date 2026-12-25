@@ -52,7 +52,7 @@
     // download: the same search and pick (1080p, no question), then the file is made into an MP4 to keep
     // instead of played (download.js)
     function start(movie, target, params, download) {
-        var series = !!(movie.original_name || movie.name && !movie.title);
+        var series = kindOf(movie) === 'tv';
         var back = Lampa.Controller.enabled().name, stopped = false;
         params = params || searchParams(movie);
         // Jackett's query reads movie.genres (names); a card from a list (the hero's trending picks) has only
@@ -121,6 +121,8 @@
             console.log('Ruby play', 'server pick in', Date.now() - t0, 'ms:', p.choices.map(function (c) { return c.label + ' ' + c.releases.length; }).join(', ') || 'nothing');
             var found = listOf(p.audio, groups);
             found.notOut = p.notOut || '';
+            found.none = p.none || '';
+            noted(movie, kind, target, found.notOut || found.none);
             found.upgrade = upgrade;
             return found;
         }, function () { return null; });
@@ -147,7 +149,7 @@
     // what Play would start for this title (and episode): the server's pick, then the resolution for this screen
     // and connection. -> Promise of the release, or null (no server pick, nothing found)
     function choice(movie, target) {
-        var kind = movie.original_name || movie.name && !movie.title ? 'tv' : 'movie';
+        var kind = kindOf(movie);
         var p = serverPick(movie, kind, target);
         var now = Date.now();
         Object.keys(warmPicks).forEach(function (k) { if (now - warmPicks[k].at >= PICKED_MS) delete warmPicks[k]; });
@@ -242,6 +244,7 @@
         // a film not out at home yet (server/remux/pick.js notOut): whatever goes by its name is another film
         if (!list.length && found.notOut) return unavailable(movie, back, 'It isn\'t out to watch at home yet.' + (found.notOut === 'soon' ? '' :
             ' It comes out on ' + day(found.notOut, { day: 'numeric', month: 'long', year: 'numeric' }) + '.'));
+        if (!list.length && found.none === 'cinema') return unavailable(movie, back, 'It\'s only in cinemas so far. You can watch it here once it\'s out at home.');
         if (!list.length) return unavailable(movie, back, download ? 'There\'s no good English copy of it to download yet.' :
             'There\'s no good English copy of it yet. Try again in a few days.');
         // a download asks nothing: 1080p fits a phone (4K files are 10-20 GB), else 720p, else what there is
@@ -545,35 +548,78 @@
         }, true);
     }
 
-    // ---- not out at home yet (server/remux/pick.js notOut): the title page's and billboard's Play are greyed
-    // out and say when ("Out 17 Nov"); a click still says why (choose). Films only: a series' next episode is
-    // the question there. Asked for 2026-10-22: keep such films in the rows, not Play into a knock-off.
-    var LATER_MS = 6 * 3600e3, laters = {};
+    // ---- nothing to play (server/remux/pick.js notOut, none): not out at home yet, in cinemas only, or every site
+    // searched and nothing found. The title page and the billboard then say so in place of Play (the user, 2026-12-25:
+    // "let's not show play button for stuff we can't play"; until then a greyed button for the first, a normal one
+    // for the rest). Only on a definite answer: a search that failed or timed out leaves Play. Such films stay in the
+    // rows (2026-10-22).
+    var LATER_MS = 10 * 60000, laters = {};
     function day(d, opts) { return new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', opts); }
-    // later(movie, done): done('' | 'YYYY-MM-DD' | 'soon'); '' also when there's no remux to ask
-    function later(movie, done) {
-        if (!movie || !movie.id || movie.original_name || movie.name && !movie.title || !on() || !Lampa.Torserver.url()) return done('');
-        var c = laters[movie.id];
+    function kindOf(movie) { return movie.original_name || movie.name && !movie.title ? 'tv' : 'movie'; }
+    // later(movie, done, target): done('' (it plays, or not known) | 'YYYY-MM-DD' | 'soon' | 'cinema' | 'none'). A series
+    // needs the episode Play would start. A pick made since (noted) also tells `ruby_later` { movie, target, why }
+    function later(movie, done, target) {
+        if (!movie || !movie.id || !on() || !Lampa.Torserver.url()) return done('');
+        var kind = kindOf(movie);
+        if (kind === 'tv' && !target) return done('');
+        var key = pickKey(movie, kind, target), c = laters[key];
         if (c && Date.now() - c.at < LATER_MS) return c.p.then(done);
-        var p = fetch(Lampa.Torserver.url() + '/gst/home?tmdb=' + movie.id, { cache: 'no-store' })
-            .then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) { return j.notOut || ''; }, function () { return ''; });
-        laters[movie.id] = { at: Date.now(), p: p };
+        var u = Lampa.Torserver.url() + '/gst/home?tmdb=' + movie.id + (target ? '&kind=tv&season=' + target.season + '&episode=' + target.episode : '') +
+            (Lampa.Storage.get(ANIME_AUDIO, 'en') === 'ja' ? '&lang=ja' : '');
+        var p = fetch(u, { cache: 'no-store' })
+            .then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) { return j.notOut || j.none || ''; }, function () { return ''; });
+        laters[key] = { at: Date.now(), p: p };
         p.then(done);
     }
-    // the button's words: "Out 17 Nov" (the year too when it isn't this one), "Coming soon"
-    function laterLabel(v) {
-        if (v === 'soon') return 'Coming soon';
-        var opts = { day: 'numeric', month: 'short' };
-        if (v.slice(0, 4) !== String(new Date().getFullYear())) opts.year = 'numeric';
-        return 'Out ' + day(v, opts);
+    function noted(movie, kind, target, why) {
+        laters[pickKey(movie, kind, target)] = { at: Date.now(), p: Promise.resolve(why) };
+        Lampa.Listener.send('ruby_later', { movie: movie, target: target, why: why });
     }
+    // what stands in Play's place
+    function laterLabel(why, target) {
+        if (why === 'soon') return 'Coming soon';
+        if (why === 'cinema') return 'Only in cinemas so far';
+        if (why === 'none') return (target ? 'S' + target.season + ' E' + target.episode + ' isn\'t' : 'Not') + ' available yet';
+        var opts = { day: 'numeric', month: 'long' };
+        if (why.slice(0, 4) !== String(new Date().getFullYear())) opts.year = 'numeric';
+        return 'Coming ' + day(why, opts);
+    }
+    // the message in Play's place among `buttons`, or Play again (why '')
+    function inPlace(play, why, target) {
+        var msg = play.parentNode.querySelector('.ruby-later');
+        // not Lampa's `hide`: it takes that off Play whenever the page gets the focus (onGroupButtons). Without `selector`
+        // a remote skips it
+        play.classList.toggle('ruby-noplay', !!why);
+        if (why && play.classList.contains('selector')) { play.classList.remove('selector'); play._rubySelector = true; }
+        else if (!why && play._rubySelector) play.classList.add('selector');
+        if (!why) {
+            if (msg) msg.remove();
+            if (play._rubySelector) regroup();   // within a remote's reach again
+            return;
+        }
+        if (!msg) {
+            msg = document.createElement('div');
+            msg.className = 'ruby-later';
+            play.parentNode.insertBefore(msg, play);
+        }
+        msg.textContent = laterLabel(why, target);
+        passFocus(play);
+    }
+    // a title-page button that was just hidden while a remote's focus was on it: on to the next one
+    function passFocus(button) {
+        if (button.classList.contains('focus')) regroup();
+    }
+    // Lampa collects the title page's buttons again, and keeps the focus where it was if that button is still shown
+    function regroup() { if (Lampa.Controller.enabled().name === 'full_start') Lampa.Controller.toggle('full_start'); }
 
     function css() {
         var s = document.createElement('style');
         s.id = 'ruby-play';
         s.textContent = [
             'body.ruby-autopicking .modal{opacity:0;pointer-events:none}',
-            '.ruby-later{opacity:.55}'
+            '.ruby-noplay{display:none!important}',
+            '.ruby-later{display:flex;align-items:center;font-size:1.3em;font-weight:600;color:#fff;margin-right:1.2em}',
+            '@media (max-width: 600px){.full-start-new__buttons .ruby-later{flex:1 1 100%;margin:0;padding:.3em 0}}'
         ].join('\n');
         document.head.appendChild(s);
     }
@@ -643,9 +689,10 @@
     // switches to the next of these)
     // target(): the { season, episode } Play is opening (swarm.js: a pack's bitrate is per episode)
     rubyPlay.target = function () { return pending && pending.target || null; };
-    // later(movie, done(notOut)), laterLabel(notOut): a film not out at home yet (resume.js, hero.js)
+    // later(movie, done(why)[, target]), inPlace(playButton, why, target): nothing to play (resume.js, hero.js, download.js)
     rubyPlay.later = later;
-    rubyPlay.laterLabel = laterLabel;
+    rubyPlay.inPlace = inPlace;
+    rubyPlay.passFocus = passFocus;
     // choice(movie, target): the release Play would start (warm.js warms it up)
     rubyPlay.choice = choice;
     rubyPlay.better = better;

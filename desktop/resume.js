@@ -196,13 +196,16 @@
             var btn = root.querySelector('.full-start-new__buttons .button--play span');
             if (btn) btn.textContent = label(r);
             paint();
-            // a film not out at home yet: "Out 17 Nov", greyed (play.js later)
-            rubyPlay.later(card, function (v) {
-                if (!v || page !== mine || !btn) return;
-                btn.textContent = rubyPlay.laterLabel(v);
-                btn.parentNode.classList.add('ruby-later');
-            });
+            // nothing to play: a message in Play's place (play.js later)
+            rubyPlay.later(card, function (why) { if (page === mine && mine.result === r) playable(why); }, target(r));
         });
+    }
+
+    function target(r) { return r.season ? { season: r.season, episode: r.episode } : null; }
+    function playable(why) {
+        var play = page.root.querySelector('.full-start-new__buttons .button--play');
+        if (!play || !why && !play.parentNode.querySelector('.ruby-later')) return;
+        rubyPlay.inPlace(play, why, target(page.result));
     }
 
     function css() {
@@ -225,6 +228,12 @@
         Lampa.Listener.follow('full', function (e) {
             if (e.type === 'complite' && isTitle(e.object) && e.data && e.data.movie && e.object.activity)
                 render(e.object.activity.render(true), e.data.movie);
+        });
+        // Play's own search (the page's warm-up, a click) says there is nothing to play, or something again
+        Lampa.Listener.follow('ruby_later', function (e) {
+            var t = page && page.result && target(page.result);
+            if (!page || !page.result || e.movie.id !== page.card.id || JSON.stringify(t) !== JSON.stringify(e.target || null)) return;
+            playable(e.why);
         });
         // back to a series page that was already built
         Lampa.Listener.follow('activity', function (e) {

@@ -260,11 +260,20 @@ episode.
      7 days away gets no releases, and Play says "It isn't out to watch at home yet. It comes out on
      17 November 2026." All 13 releases found for it that day were the Asylum film (ffprobe on ruby: 86 min each).
      A film with no home date on TMDB yet that hasn't come out anywhere gets the same, without a date.
-     Such films stay in the rows (the user's call, 2026-10-22, over hiding them), but the title page's Play
-     and Download and the billboard's Play are greyed out and Play says "Out 17 Nov" (the year too when it isn't
-     this one) or "Coming soon". A click still gives the message. `rubyPlay.later` asks `/gst/home?tmdb=` once
-     per film per 6 h. Checked 2026-10-22 in the dev server: Odyssey's page greyed, Inception's not; the billboard
-     with the answer stubbed (no such film on it that day).
+     Such films stay in the rows (the user's call, 2026-10-22, over hiding them), without a Play button
+     (next paragraph).
+   - **Nothing to play: a message, no Play button** (the user, 2026-12-25: "let's not show play button for stuff we
+     can't play"; 7 new films opened the evening before had a normal Play and nothing behind it). In Play's place, on the
+     title page and the billboard: "Coming 17 November" or "Coming soon" (not out at home), "Only in cinemas so far"
+     (nothing found, out at most 120 days and no home date on TMDB), "Not available yet" or "S1 E1 isn't available yet"
+     (nothing found; Ninjago's S1 E1 is from 2011, so not "not released"). Only when every indexer answered: a search
+     that failed or timed out leaves Play. A film's Download goes too, unless a copy was made; a series keeps it and
+     its episode list. `rubyPlay.later` asks `/gst/home` (10 min per title), which knows what any device's last search
+     found, for an hour; the page's own warm-up search then tells it (`ruby_later`), so a first visit shows Play for
+     the 1.5 s before that search and as long as it takes (1.3-3.3 s on ruby on 12-24). `rubyPlay.inPlace` uses its own class:
+     Lampa takes `hide` off Play whenever the page gets the focus. Checked 2026-12-25 in headless Chromium against
+     the real indexers: King, 1477283, Ninjago S1 E1, a 2027 film, Primate (keeps Play), arrow keys, 390 px, and the
+     billboard with the answer stubbed.
    - **The video's length:** when a film's file is opened, a length under 0.7× or over 1.5× TMDB's runtime (and
      20+ min off) is another film. The server refuses it (409), remembers it for this title only, and the
      player goes to the next release: "This release is a different film with the same name: switching to …".

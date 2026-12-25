@@ -24,8 +24,9 @@
 //                                                     resolution (pick.js); GET /gst/link?u=: a .torrent link of theirs
 //   GET /gst/warm?link=<magnet>[&season=&episode=][&pct=] or ?hash=&index= -> the file opened and its first
 //                                                     seconds made before anyone plays it (warm.js)
-//   GET /gst/home?tmdb=<film>                      -> { notOut: '' | YYYY-MM-DD | 'soon' }: not out at home yet
-//                                                     (pick.js notOut), for the Play buttons
+//   GET /gst/home?tmdb=<id>[&kind=tv&season=&episode=][&lang=ja]
+//                                                  -> { notOut: '' | YYYY-MM-DD | 'soon' (not out at home yet), none: '' |
+//                                                     'cinema' | 'none' (nothing to play) } for the Play buttons (pick.js home)
 //   GET /gst/jackett/api/v2.0/indexers/<x>/results?... -> Lampa's own Jackett search, the key added here and
 //                                                     taken out of the answer (pick.js lampaSearch)
 //   POST /gst/pick/failed?hash=&tmdb=&kind=&why=   -> a player gave up on a release: not offered again
@@ -284,7 +285,7 @@ async function handle(req, res) {
     }
     if (hash === 'pick') return picks.pick(url.searchParams).then(p => send(res, 200, JSON.stringify(p), 'application/json'),
         e => { console.error('pick:', e.message); send(res, e.status || 500, JSON.stringify({ error: e.message }), 'application/json'); });
-    if (hash === 'home') return picks.home(url.searchParams.get('tmdb')).then(p => send(res, 200, JSON.stringify(p), 'application/json'),
+    if (hash === 'home') return picks.home(url.searchParams).then(p => send(res, 200, JSON.stringify(p), 'application/json'),
         e => send(res, e.status || 500, JSON.stringify({ error: e.message }), 'application/json'));
     if (hash === 'warm') return warms.warm(url.searchParams, session, () => res.destroyed).then(w => send(res, 200, JSON.stringify(w), 'application/json'),
         e => { if (!e.status) console.error('warm:', e.message); send(res, e.status || 500, JSON.stringify({ error: e.message }), 'application/json'); });

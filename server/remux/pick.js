@@ -1,7 +1,8 @@
 // Which release to play, decided here for every device, the TV included (README "Picking a release"):
 //   GET /gst/pick?tmdb=<id>&kind=movie|tv[&season=&episode=][&lang=ja]
 //   -> { audio, choices: [{ res, label, releases: [best first] }] best resolution first, found, took }, and
-//      notOut: YYYY-MM-DD (or 'soon') for a film not out at home yet (no choices then)
+//      notOut: YYYY-MM-DD (or 'soon') for a film not out at home yet (no choices then), none: 'cinema' | 'none' when every
+//      indexer answered and there is nothing to play (the film is in cinemas only | anything else)
 // It searches Jackett the way Lampa's own parser does, keeps real seeders and drops dead releases (swarm.js),
 // ranks with the browser's own rules (desktop/pick.js, run here unchanged), leaves out releases that failed
 // for this title and puts the ones that played first (releases.js). The device then chooses the resolution
@@ -80,10 +81,35 @@ function notOut(movie) {
     return known && Date.parse(known) > Date.now() ? 'soon' : '';
 }
 
-// GET /gst/home?tmdb=<film>: { notOut } for the title page's and billboard's Play (desktop/play.js later)
-async function home(tmdb) {
-    if (!/^\d+$/.test(tmdb || '')) throw Object.assign(new Error('tmdb=<id> needed'), { status: 400 });
-    return { notOut: notOut(await details('movie', tmdb)) };
+// In cinemas only: out since CINEMA_DAYS at most and TMDB has no home date for it (an old film without one is just
+// missing the date)
+const CINEMA_DAYS = 120;
+function inCinemas(movie) {
+    const out = Date.parse(movie.release_date || '');
+    return !atHome(movie) && out <= Date.now() && Date.now() - out < CINEMA_DAYS * 86400e3;
+}
+
+// Titles and episodes whose last search found nothing to play, for NOTHING_MS (a release can turn up any time): the
+// Play buttons of every device say so at once (desktop/play.js later) instead of failing after a click. 7 of the new
+// films someone went through on 2026-12-24 had a normal Play and nothing behind it.
+const NOTHING_MS = 3600e3, nothing = new Map();
+function nothingKey(q) {
+    return [q.get('kind') === 'tv' ? `tv S${q.get('season')}E${q.get('episode')}` : 'movie', q.get('tmdb'), q.get('lang') || ''].join('|');
+}
+
+// GET /gst/home?tmdb=<id>[&kind=tv&season=&episode=][&lang=ja]: { notOut, none } for Play on the title page and the
+// billboard, from what is known already. Only a film that looks like cinemas only is searched for here, once an hour
+async function home(q) {
+    const tmdb = q.get('tmdb') || '', film = q.get('kind') !== 'tv';
+    if (!/^\d+$/.test(tmdb)) throw Object.assign(new Error('tmdb=<id> needed'), { status: 400 });
+    const movie = film ? await details('movie', tmdb) : null, later = film ? notOut(movie) : '';
+    if (later) return { notOut: later, none: '' };
+    const k = nothing.get(nothingKey(q));
+    if (k && Date.now() - k.at < NOTHING_MS) return { notOut: '', none: k.none };
+    if (!film || !inCinemas(movie)) return { notOut: '', none: '' };
+    const ask = new URLSearchParams(q);
+    ask.set('kind', 'movie');
+    return { notOut: '', none: (await pick(ask)).none || '' };
 }
 
 function jackettKey() {
@@ -104,7 +130,7 @@ function indexers(key) {
 }
 
 // One search over every indexer (INDEXER_WAIT_MS above) -> { results, late: [indexers not heard from yet],
-// rest(): Promise of the results with those too }. Waits on while nothing at all was found. An indexer that fails
+// rest(): Promise of the results with those too, complete(): every one answered }. Waits on while nothing at all was found. An indexer that fails
 // only leaves its own results out; all of them failing is an error. The results are shared: copy before changing.
 const searches = new Map();
 async function jackettSearch(query, cat) {
@@ -119,6 +145,8 @@ async function jackettSearch(query, cat) {
             const j = await json(`${cfg.jackett}/api/v2.0/indexers/${encodeURIComponent(id)}/results?apikey=${encodeURIComponent(key)}` +
                 `&Query=${encodeURIComponent(query)}${cat ? '&Category[]=' + encodeURIComponent(cat) : ''}`, INDEXER_MS);
             const took = Date.now() - t0, list = j.Results || [];
+            // a site that is down is an empty answer with Status 1 (2: it answered; Jackett's ManualSearchResult)
+            list.failed = (j.Indexers || []).some(x => x.Status === 1);
             if (took > INDEXER_WAIT_MS) console.log(`indexer ${id}: ${list.length} results for "${query}" in ${(took / 1000).toFixed(1)} s`);
             return list;
         });
@@ -132,7 +160,8 @@ async function jackettSearch(query, cat) {
     clearTimeout(timer);
     if (!results().length) await Promise.race([all, new Promise(go => asks.forEach(p => p.then(n => { if (n) go(); })))]);
     if (errors.length === ids.length) throw Object.assign(new Error(`Jackett: ${errors[0].message}`), { status: 502 });
-    return { results: results(), late: ids.filter(id => !answers.has(id)), rest: () => all.then(results) };
+    return { results: results(), late: ids.filter(id => !answers.has(id)), rest: () => all.then(results),
+        complete: () => !errors.length && ids.every(id => answers.has(id) && !answers.get(id).failed) };
 }
 
 // Lampa's own search (app.min.js jackett(), parse_lang "df"): the original title, films or TV, plus anime
@@ -245,9 +274,16 @@ async function pick(q) {
     }
     const s = await search(movie, kind), from = list => choose(list, { t0, kind, tmdb, target, movie, lang: q.get('lang') });
     if (s.late.length) console.log(`pick ${kind} ${tmdb}: without ${s.late.join(', ')} (no answer yet)`);
-    const p = await from(s.results);
+    let p = await from(s.results);
     // nothing to play in the answers so far: the late indexers may have it
-    return p.choices.length || !s.late.length ? p : from(await s.rest());
+    if (!p.choices.length && s.late.length) p = await from(await s.rest());
+    const k = nothingKey(q);
+    nothing.delete(k);
+    if (!p.choices.length && s.complete()) {
+        p.none = kind === 'movie' && inCinemas(movie) ? 'cinema' : 'none';
+        nothing.set(k, { at: Date.now(), none: p.none });
+    }
+    return p;
 }
 
 // the pick from these search results
