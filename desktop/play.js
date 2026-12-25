@@ -255,8 +255,23 @@
         }
         var c = autoPick(list, movie, target, mbps, prefer && prefer.res);
         prefer = null;
-        current = { movie: movie, list: list, groups: found.groups, upgrade: found.upgrade || {}, res: c.res, audio: audio, target: target, mbps: mbps };
+        current = picture(movie, target, found, c, mbps);
         play(movie, target, c.best);
+    }
+    function picture(movie, target, found, c, mbps) {
+        return { movie: movie, list: found.list, groups: found.groups, upgrade: found.upgrade || {}, res: c.res, audio: found.audio, target: target, mbps: mbps };
+    }
+    // an episode's releases found ahead (nextpick.js), in the resolution playing now when there is one: Promise of what
+    // `current` is once it plays, or null when there is nothing to play
+    function ahead(movie, target) {
+        return Promise.all([picked(movie, 'tv', target), speed(true)]).then(function (x) {
+            var found = x[0];
+            if (!found || !found.list.length) return null;
+            var p = picture(movie, target, found, autoPick(found.list, movie, target, x[1], current && current.res), x[1]);
+            // this device's connection was too slow for more (smaller())
+            if (current && current.cap) p.cap = current.cap;
+            return p;
+        });
     }
 
     // Nothing to play: a calm message in the middle of the screen, never Lampa's raw torrent list (it showed
@@ -696,6 +711,10 @@
     // choice(movie, target): the release Play would start (warm.js warms it up)
     rubyPlay.choice = choice;
     rubyPlay.better = better;
+    // ahead(movie, target), state(), restore(state): the next episode from another torrent (nextpick.js)
+    rubyPlay.ahead = ahead;
+    rubyPlay.state = function () { return current; };
+    rubyPlay.restore = function (state) { current = state; };
     rubyPlay.ranked = function (movie) { return current && movie && current.movie.id === movie.id ? current.groups : null; };
 
     var timer = setInterval(function () {

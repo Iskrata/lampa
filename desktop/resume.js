@@ -251,8 +251,17 @@
         });
     }
 
+    // the aired episode after `ep`, or null
+    function after(card, ep, done) {
+        details(card, function (d) {
+            var eps = aired(d), i = eps.map(function (e) { return e.season + 'x' + e.episode; }).indexOf(ep.season + 'x' + ep.episode);
+            done(i >= 0 && eps[i + 1] || null);
+        });
+    }
+
     // where(show, done): a series' place; film(card): a film's, at once. Both {state, percent, left, updated, …}
-    window.rubyResume = { where: where, film: film };
+    // after(show, { season, episode }, done); hash(show, season, episode): Lampa's key for an episode's progress
+    window.rubyResume = { where: where, film: film, after: after, hash: hash };
 
     var t = setInterval(function () {
         if (!window.Lampa || !Lampa.Listener || !Lampa.Timeline || !Lampa.Utils || !window.rubyDesktop || !rubyDesktop.tmdb) return;

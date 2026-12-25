@@ -41,6 +41,7 @@ see "Touch devices and phones".
 | `play.js` | Play without a torrent list or a question: picks the release for this screen and connection, and the file; episodes play on click |
 | `startat.js` | Continue's stream starts at the saved time: no segment 0 first ("Starting where you left off") |
 | `download.js` | `rubyDownload`: Download on title pages, a film or episode made into an MP4 to keep, for watching offline |
+| `nextpick.js` | the next episode from another torrent, found and warmed while this one plays ("The next episode in another torrent") |
 | `swarm.js` | real seeder counts in every torrent list, dead releases left out; switches to the next release of the same resolution when the playing one stops sending or is too slow ("Dead swarms") |
 | `player.js` | the player's labelled Subtitles button, the Quality menu and an AirPlay button |
 | `iosplayer.js` | on iPhones, inside iOS's own full-screen player: "Skip intro" and "Next episode in 7" as a line in the picture, and its 10 s forward button skips the intro or starts the next episode ("Skip intro and Next episode on iPhones and while AirPlaying") |
@@ -609,6 +610,23 @@ Simplicity review 2026-10-20 (`search.js`, `oneList` in app.min.js, `nav.js`): t
 as search opens; no source tabs (TMDB / CUB / TraktTV / AI Assistant) and no history list; films and shows in
 one list, best match first; before anything is typed, "Trending today" (TMDB `trending/all/day`, posters, a
 click opens the title), and the last search's results are hidden while the box is empty.
+
+## The next episode in another torrent
+
+`nextpick.js` (2026-12-25). Lampa's playlist is the files of the open torrent, so with one torrent per episode (a show still
+airing, The Rookie's season 8) or at a season pack's end nothing came next: no button, no countdown, and going back and
+pressing Play started it cold (13-29 s that day). Once an episode has played for a minute (`warm.js`, which warms the
+playlist's next item then) and nothing follows it, the next aired episode (`rubyResume.after`, into the next season too) gets
+the pick Play would make, in the resolution playing now; `/gst/warm?link=` opens that release on the home server and makes its
+first minute; then it joins Lampa's playlist. The Next button, `nextup.js`, `iosplayer.js` and AirPlay read that list. Up to 3
+releases are tried, smaller ones last; none: as before. Unaired: nothing.
+
+Each item carries its release's state (`ruby_play`): on its start `play.js` (Quality, upgrades) and `swarm.js` (switches)
+take that over, going back too, and the torrent left is dropped on the home server.
+
+Checked 2026-12-25 in Chrome 159 with free films as stand-ins for S8E15 and E16, one torrent each, through a local remux:
+ready 21 s after the start (watched 6 s, not 60, for the test), the countdown card named "Out of Time", E16 started by itself and
+played 1.3 s later, progress under each episode's own key, back to E15; a release browsers can't play (VP8) was passed over.
 
 ## Picture sizes
 

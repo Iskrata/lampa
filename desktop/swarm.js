@@ -77,6 +77,11 @@
         };
     }
 
+    // a release that hasn't been switched away from
+    function fresh(release, movie, target) {
+        return { release: release, movie: movie, target: target, hash: '', at: 0, tried: marks(release), switches: 0 };
+    }
+
     // the release Lampa opens (Play's choice or a pick from the list)
     function wrapStart() {
         var start = Lampa.Torrent.start;
@@ -86,8 +91,8 @@
             // the episode: a switch carries it, else Play's (without it a series pack's bitrate was worked out over
             // a film's 110 min: Friends S01-S10, 182 GB, "220.6 Mbit/s needed" instead of 2.2, 2026-10-20)
             var target = c ? c.target : window.rubyPlay && rubyPlay.target ? rubyPlay.target() : null;
-            var cur = current = { release: release, movie: movie, target: target, hash: '', at: c ? c.at : 0,
-                tried: (c ? c.tried : []).concat(marks(release)), switches: c ? c.switches : 0 };
+            var cur = current = fresh(release, movie, target);
+            if (c) { cur.at = c.at; cur.tried = c.tried.concat(cur.tried); cur.switches = c.switches; }
             clearTimeout(listTimer);
             // still in Lampa's "loading torrent" window (not backed out of, no list, no player)
             listTimer = setTimeout(function () {
@@ -345,7 +350,9 @@
     }
     // held(heartbeat, since), moving(video, { lastTime, edge }): compat.js asks the same questions
     // trail(text): a line in the server's log (play.js)
-    window.rubySwarm = { trail: trail, unopened: unopened, held: held, moving: moving };
+    // fresh(release, movie, target), state(), restore(state): the player's next item is in another torrent (nextpick.js)
+    window.rubySwarm = { trail: trail, unopened: unopened, held: held, moving: moving, fresh: fresh,
+        state: function () { return current; }, restore: function (state) { current = state; } };
 
     function init() {
         wrapParser();

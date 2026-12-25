@@ -4,7 +4,8 @@
 //   * a title page you stay on for DWELL_MS: the release Play would start (rubyPlay.choice, the same pick, which
 //     Play then reuses), at the episode and place Play would start from (resume.js)
 //   * Continue watching: its first 3 titles, in order (continue.js)
-//   * while an episode plays: the next one in the player's playlist, once AFTER_S of this one has played
+//   * while an episode plays: the next one in the player's playlist, once AFTER_S of this one has played (one in another
+//     torrent: nextpick.js)
 //   * back on a title page from the player, as when opening it: what Play would start now (the saved place)
 // One at a time. A title page's or next episode's ask goes first and replaces such an ask still waiting;
 // Continue watching's 2nd and 3rd wait behind (later). Only through the remux service, with
@@ -77,6 +78,8 @@
         // in the release switched to, when the player moved to another (swap.js)
         var u = next && (window.rubySwap ? rubySwap.moveUrl(next.url) : next.url);
         var m = u && /\/gst\/([0-9a-f]{40})\/master\.m3u8\?index=(\d+)/i.exec(u);
+        // the torrent that is open ends here
+        if (!next && window.rubyNextPick) return rubyNextPick.find();
         if (m) ask(m[1].slice(0, 8) + ':' + m[2], 'hash=' + m[1] + '&index=' + m[2] + (/[?&]lang=ja\b/.test(u) ? '&lang=ja' : ''));
     }
 
