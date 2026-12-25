@@ -28,7 +28,7 @@
         '.ruby-ep__name{font-size:1.15em;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
         '.ruby-ep__len{flex:none;color:#bbb}',
         '.ruby-ep__text{color:#bbb;font-size:.95em;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
-        '@media (max-width: 600px){.ruby-ep{grid-template-columns:9em minmax(0,1fr);gap:.8em;padding:.8em .2em}.ruby-ep__num{display:none}}',
+        '@media (max-width: 600px){.ruby-ep{grid-template-columns:9em minmax(0,1fr);gap:.8em;padding:.8em .2em;margin-left:.8em}.ruby-ep__num{display:none}}',
         // Lampa's own row of the season's stills and its "More" tile give way
         'body.ruby-title .items-line.ruby-eps-old{display:none!important}'
     ].join('\n');
