@@ -56,18 +56,19 @@
         return v;
     }
 
-    // `at`, the furthest episode, unless earlier ones were watched after it: the last of those then. Two or more of them (a
-    // tab left open saves one again, and that never takes you back: where), or one when nothing has aired past `at`,
-    // where "furthest" only says "Watched all". Someone saw The Rookie's finale, S8E18, then season 8 from its start:
-    // Play and every warm-up went to S1E1 for 15 episodes, and Continue watching left the show out (2026-12-25)
+    // `at`, the furthest episode, unless the episodes before it were watched after it: the furthest of those then. Only with
+    // three of them in a row, as one or two are a tab left open (where) or an old favourite seen again, which never take
+    // you back; or when nothing has aired past a finished `at`, where it only says "Watched all". Someone saw The Rookie's
+    // finale, S8E18, then season 8 from its start: Play and every warm-up went to S1E1 for 15 episodes, and Continue
+    // watching left the show out (2026-12-25)
     function rewatching(views, at) {
-        var last = -1, n = 0;
-        for (var i = 0; i < at; i++) {
-            if (!(views[i].percent > 0) || !views[at].updated || !(views[i].updated > views[at].updated)) continue;
-            n++;
-            if (last < 0 || views[i].updated >= views[last].updated) last = i;
-        }
-        return n > 1 || n && at === views.length - 1 && views[at].percent >= FINISHED ? last : at;
+        var end = views[at].updated, since = function (i) { return i >= 0 && views[i].percent > 0 && views[i].updated > end; };
+        var i = at - 1, run = 0;
+        if (!end) return at;
+        while (i >= 0 && !since(i)) i--;
+        if (i < 0) return at;
+        while (since(i - run)) run++;
+        return run >= 3 || at === views.length - 1 && views[at].percent >= FINISHED ? i : at;
     }
 
     // -> { state: 'new'|'continue'|'next'|'done', season, episode (what to play), percent, left (s),

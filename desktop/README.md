@@ -792,13 +792,15 @@ per profile by `profiles.js`). The hash is Lampa's own `Utils.hash(season + epis
   never takes Play back (until 2026-10-25 the newest `updated` stamp won: a Windows tab left paused on S1E17
   since 22 Oct woke, re-saved its old place stamped newest, and Play on Choko boko's S2 E8 played S1 E17).
   The newest stamp still orders "Continue watching".
-- **Watching earlier episodes after the furthest one** (`rewatching`, since 2026-12-25): two or more saved after it, or one
-  when nothing has aired past it, and the last of those is where you are. One profile had The Rookie's finale (S8E18) at
-  99 % from 4 Dec and then watched season 8 from its start: "furthest" said "Watched all", so Play and each warm-up went to
-  S1E1 for 15 episodes, Continue watching left the show out and the episode list opened on season 1. With S9E1 out
-  (6 Jan 2027) it would have been "Next: S9 E1". Checked on that profile's saved progress (now S8E15, 7 min left), two
-  other profiles' and made-up ones: the stale S1E17 tab above still doesn't take you back; a show finished and watched
-  again continues in the second round. Only the player writes progress, one episode at a time, so the stamps say what was watched.
+- **Watching earlier episodes after the furthest one** (`rewatching`, since 2026-12-25): the furthest of the episodes saved
+  after it is where you are, when it ends three in a row, or when nothing has aired past a finished furthest one. One
+  profile had The Rookie's finale (S8E18) at 99 % from 4 Dec and then watched season 8 from its start: "furthest" said
+  "Watched all", so Play and each warm-up went to S1E1 for 15 episodes, Continue watching left the show out and the episode
+  list opened on season 1. With S9E1 out (6 Jan 2027) it would have been "Next: S9 E1". Fewer than three don't count: on
+  the evening of the stale tab above, that profile had also watched S1E23 after S2E7, so two earlier episodes were saved
+  later (a first version, live from 21:22 to about 21:35 on 2026-12-25, counted two and would have gone back to S1E17).
+  Checked on the saved progress of three profiles (that evening's too) and on made-up cases: a stale tab, two old
+  favourites or a two-parter seen again never take you back; a finished show watched again goes on in the second round.
 - **A place without a length:** on AirPlay the video's length can turn Infinity, and Lampa saved S4E10 as 31:04,
   0 %, no length (2026-12-20), which read as never watched: Play went back to S4E9. startat.js (`keepLength`) keeps
   the last length the video had, and `known()` here reads such a place as begun (its percent from the runtime).
