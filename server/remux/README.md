@@ -88,6 +88,14 @@ whole `.vtt` turned on (`DEFAULT=YES`; none when the page shows none), and `vide
 Checked in Node with a stand-in session: the TV gets that master, the phone, the `?media=1` request and an SDR film
 get the playlist as before. A Samsung TV asked for it that evening (`AirPlay: a master for the TV, subtitles osen`).
 
+**A master that also has an SDR variant does play on such a phone** (2026-12-25, iOS 27.0 simulator, `(video-dynamic-range:
+high)` false, a made-up 48 s clip: HEVC Main 10 PQ and H.264 SDR, 640x360, fMP4, one WebVTT track). Side by side: the PQ
+video playlist alone played without tracks; a master with only the PQ variant loaded nothing (`readyState` 1); a master
+with the PQ and an SDR variant played the SDR one, and Safari listed the subtitle track and loaded its lines. Apple asks for
+it: "For backward compatibility, SDR streams MUST be provided"
+(https://developer.apple.com/documentation/http-live-streaming/hls-authoring-specification-for-apple-devices). None of the
+masters tried on 2026-12-18 had one. Not built, and not tested: that a TV then plays the PQ variant with the subtitle on.
+
 **An LG TV isn't `AirPlay/...`** (2026-12-24, Knives Out 1080p HDR from a Mac; the user: no subtitles on the TV). It runs
 Apple's AirPlay web app in its browser, so its `User-Agent` is any webOS page's (`Mozilla/5.0 (Web0S; Linux/SmartTV) ...
 WebAppManager`), and it got the video playlist alone: no subtitle request from it in `access-public.log`. What tells it
