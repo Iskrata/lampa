@@ -4,7 +4,6 @@
 // browsing pages. Settings -> Interface -> "More like this". Active only where desktop.js is.
 (function () {
     var KEY = 'ruby_drawer';
-    var cache = {};
 
     var CSS = [
         '.ruby-more{margin:2em 1.5em 3em;border-radius:1.2em;padding:1em 1.2em 1.1em;' +
@@ -22,23 +21,6 @@
     ].join('\n');
 
     function enabled() { return rubyDesktop.active() && Lampa.Storage.get(KEY, 'true') + '' !== 'false'; }
-
-    // Trakt's related titles (trakt.js) - TMDB's recommendations are much weaker - else TMDB's
-    function recommendations(item, done) {
-        var kind = rubyDesktop.kind(item), k = kind + item.id;
-        if (cache[k]) return done(cache[k]);
-        var keep = function (j) { return ((j && j.results) || []).filter(function (r) { return r.poster_path; }).slice(0, 20); };
-        rubyTrakt.related(kind, item.id, function (refs) {
-            rubyDesktop.details(refs, function (items) {
-                if (items.length >= 4) return done(cache[k] = items);
-                rubyDesktop.tmdb(kind + '/' + item.id + '/recommendations', function (j) {
-                    var r = keep(j);
-                    if (r.length) return done(cache[k] = r);
-                    rubyDesktop.tmdb(kind + '/' + item.id + '/similar', function (j2) { done(cache[k] = keep(j2)); });
-                });
-            });
-        });
-    }
 
     function block(item, results) {
         var el = document.createElement('div');
@@ -72,7 +54,7 @@
         var item = e.data.movie, root = e.object.activity.render(true);
         var body = root.querySelector('.scroll:not(.scroll--horizontal) > .scroll__content > .scroll__body');
         if (!body || body.querySelector('.ruby-more')) return;
-        recommendations(item, function (results) {
+        rubyDesktop.related(item, function (results) {
             if (!results.length || body.querySelector('.ruby-more')) return;
             var el = block(item, results);
             body.appendChild(el);
@@ -96,7 +78,7 @@
     }
 
     var t = setInterval(function () {
-        if (!window.Lampa || !Lampa.Listener || !Lampa.SettingsApi || !window.rubyDesktop || !rubyDesktop.details || !window.rubyTrakt) return;
+        if (!window.Lampa || !Lampa.Listener || !Lampa.SettingsApi || !window.rubyDesktop || !rubyDesktop.related) return;
         clearInterval(t);
         start();
     }, 100);

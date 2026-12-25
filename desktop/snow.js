@@ -28,7 +28,6 @@
 
     var box = null;
 
-    function season(d) { return d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6); }
     function between(a, b) { return a + Math.random() * (b - a); }
 
     function build() {
@@ -69,7 +68,7 @@
     }
 
     function start() {
-        if (!rubyDesktop.active() || !season(new Date())) return;
+        if (!rubyDesktop.active() || !rubyDesktop.christmas()) return;
         var style = document.createElement('style');
         style.id = 'ruby-snow';
         style.textContent = CSS;

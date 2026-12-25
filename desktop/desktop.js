@@ -41,6 +41,9 @@
         // overflow:hidden above cuts into purple half-circles: a dark chip in the corner opposite the rating instead
         '.card__view .trakt-watchlist-badge,.card__view .trakt-watched-badge,.card__view .trakt-watching-badge{left:.25em;bottom:.25em;transform:none;' +
             'width:1.25em;height:1.25em;padding:.25em;background:rgba(0,0,0,.6);color:#fff}',
+        // its "Soon" / "29 Dec" label (when a film can be watched at home) hangs out on the left, where the same
+        // overflow cut off its first letter: it starts at the poster's edge
+        '.card__view .trakt-digital-release{left:0;border-radius:0 .3em .3em 0}',
         // title page buttons and chips: Apple pill buttons
         '.full-start__button,.full-start-new__buttons .button{border-radius:2em!important;background:var(--rb-fill)!important}',
         '.full-start__button.focus,.full-start__button:hover{background:#fff!important;color:#000!important}',
@@ -272,7 +275,7 @@
         }, 150);
     })();
 
-    var logos = {}, DETAILS = 'ruby_tmdb_cache_v1', details = {};
+    var logos = {}, relatedTo = {}, DETAILS = 'ruby_tmdb_cache_v1', details = {};
     try { details = JSON.parse(sessionStorage.getItem(DETAILS) || '{}'); } catch (e) {}
     function keep() { try { sessionStorage.setItem(DETAILS, JSON.stringify(details)); } catch (e) {} }
 
@@ -384,6 +387,29 @@
                     });
                 });
             },
+            // a title's related titles, up to 20: Trakt's (trakt.js), as TMDB's recommendations are much weaker, else
+            // TMDB's; cached until the page is reloaded. "More like this" (more.js), "Because you watched" (suggest.js)
+            related: function (item, done) {
+                var kind = rubyDesktop.kind(item), k = kind + item.id;
+                if (relatedTo[k]) return done(relatedTo[k]);
+                if (!window.rubyTrakt) return setTimeout(function () { rubyDesktop.related(item, done); }, 100);
+                var keep = function (j) {
+                    return ((j && j.results) || []).filter(function (r) { return r.poster_path; }).slice(0, 20)
+                        .map(function (r) { return Object.assign(r, { media_type: kind, source: 'tmdb' }); });
+                };
+                rubyTrakt.related(kind, item.id, function (refs) {
+                    rubyDesktop.details(refs, function (items) {
+                        if (items.length >= 4) return done(relatedTo[k] = items);
+                        rubyDesktop.tmdb(kind + '/' + item.id + '/recommendations', function (j) {
+                            var r = keep(j);
+                            if (r.length) return done(relatedTo[k] = r);
+                            rubyDesktop.tmdb(kind + '/' + item.id + '/similar', function (j2) { done(relatedTo[k] = keep(j2)); });
+                        });
+                    });
+                });
+            },
+            // 1 December to 6 January: the snow (snow.js) and the "Christmas films" row (suggest.js)
+            christmas: function () { var d = new Date(); return d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6); },
             // settled(cb): run cb once the page has settled (now, if it has); settled(): has it?
             settled: function (cb) { if (!cb) return isSettled; if (isSettled) cb(); else settledCbs.push(cb); },
             // the next Lampa.Select as a popup in the middle of the screen (computers), not Lampa's side panel:

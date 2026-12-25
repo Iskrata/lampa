@@ -4,6 +4,7 @@
 //   * each title in one row only: "Hope" was in four rows of Home. A row loses the titles another row on the
 //     page already had, but never goes under MIN (they move to its end then), so no row disappears or thins
 //     out (the user wanted no fewer rows).
+//   * our suggestion rows (suggest.js, providers.js) between the personal ones and Lampa's own, in a fixed order
 // Active only where desktop.js is.
 (function () {
     var MIN = 8;
@@ -30,17 +31,32 @@
     function dedupe(json, have) {
         var res = json && json.results;
         if (!res || !res.length || res[0].ruby_cw) return;   // Continue watching may repeat what's below it
+        // ruby_keep: complete as it is (a Top 10 without its number 2 is wrong), but its titles count for the others
+        if (json.ruby_keep) return mark(res, have);
         var fresh = [], again = [];
         res.forEach(function (r) { (have[idOf(r)] ? again : fresh).push(r); });
         json.results = fresh.length >= MIN ? fresh : fresh.concat(again);
-        res.forEach(function (r) { var k = idOf(r); if (k) have[k] = true; });
+        mark(res, have);
     }
+    function mark(res, have) { res.forEach(function (r) { var k = idOf(r); if (k) have[k] = true; }); }
     function wrap(parts, have) {
         parts.forEach(function (part, i) {
             if (typeof part !== 'function' || part._ruby) return;
             parts[i] = function (call) { return part(function (json) { dedupe(json, have); return call.apply(this, arguments); }); };
             parts[i]._ruby = true;
         });
+    }
+
+    // Rows register with a place counted from the top (ContentRows' index), but which personal rows are above differs
+    // from profile to profile. So the loaders with a ruby_order go right above `first`, Lampa's own first row.
+    function place(parts, first) {
+        var ours = parts.filter(function (p) { return p && p.ruby_order; }).sort(function (a, b) { return a.ruby_order - b.ruby_order; });
+        ours.forEach(function (p) { parts.splice(parts.indexOf(p), 1); });
+        // "Trending today" is the Top 10's list with films only: one of the two, found by the address it asks for
+        if (ours.some(function (p) { return p.ruby_order === 1; })) parts.forEach(function (p, i) {
+            if (typeof p === 'function' && String(p).indexOf('trending/movie/day') >= 0) parts.splice(i, 1);
+        });
+        parts.splice.apply(parts, [Math.max(0, parts.indexOf(first)), 0].concat(ours));
     }
 
     var t = setInterval(function () {
@@ -52,7 +68,8 @@
         Lampa.Lang.add(add);
         var call = Lampa.ContentRows.call;
         Lampa.ContentRows.call = function (screen, params, parts) {
-            var out = call.apply(this, arguments);
+            var first = Array.isArray(parts) && parts[0], out = call.apply(this, arguments);
+            if (screen === 'main' && first) place(parts, first);
             if ((screen === 'main' || screen === 'category') && Array.isArray(parts)) {
                 var have = {};
                 wrap(parts, have);

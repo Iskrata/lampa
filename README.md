@@ -73,6 +73,8 @@ Needs [`server/remux`](server/remux/README.md).
   spinner wherever Lampa shows one.
 - "Continue watching" first on Home: films, series and anime you're part-way through, with how far you are;
   one click plays on. Rows have plain names and each title shows up in one row only.
+- More ways to find something: a numbered Top 10 today, "Because you watched …" with a choice of what you
+  watched, Christmas films in season, and Browse by provider (Netflix, Disney+, HBO Max …).
 - Search answers as you type, one list of films and shows with the best match first, and shows what's
   trending before you type.
 - A featured billboard on Home that rotates through your picks, or what's trending, with its trailer.

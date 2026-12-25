@@ -13,7 +13,7 @@ see "Touch devices and phones".
 | `store.js` | where profiles live (`rubyStore`): the profile service at `./sync/` (`server/sync/`) if the server has one, else this browser |
 | `profilesync.js` | `rubySync.ops`: what changed in a profile key, as the change the profile service applies |
 | `profiles.js` | profiles and "Who's watching?" (`rubyProfiles`); must load **before** Lampa, see below |
-| `desktop.js` | density, Apple TV dark CSS, full rows, pixel wheel scrolling, sharp images; shared helpers on `rubyDesktop` (`tmdb`, `details`, `logo`, `kind`, `card`, `pageY`, `openFull`) |
+| `desktop.js` | density, Apple TV dark CSS, full rows, pixel wheel scrolling, sharp images; shared helpers on `rubyDesktop` (`tmdb`, `details`, `related`, `logo`, `kind`, `card`, `pageY`, `openFull`, `christmas`) |
 | `trakt.js` | `rubyTrakt`: Trakt API calls, related titles, the "Connect Trakt" device-code sign-in, the Client ID setting |
 | `ratings.js` | thumbs down / up / love on title pages (`rubyRatings`), sent to Trakt when connected |
 | `personal.js` | Home rows "Picked for you" and "From your watchlist" (Trakt), and the billboard's picks |
@@ -25,7 +25,9 @@ see "Touch devices and phones".
 | `rowload.js` | a shimmering placeholder row at the bottom while Lampa loads more rows/pages (wraps `Scroll.onEnd`) |
 | `nav.js` | the Netflix-style top bar and profile menu; Lampa's side menu never opens; text boxes take typing at once |
 | `continue.js` | "Continue watching": the first Home row, films + series + anime in progress, with bars |
-| `rows.js` | row names in plain words, each title in one row only |
+| `rows.js` | row names in plain words, each title in one row only, where our own rows go |
+| `suggest.js` | Home rows "Top 10 today", "Christmas films" and "Because you watched X" ("Rows") |
+| `providers.js` | "Browse by provider": a Home row of streaming services, each opening a page of what it has ("Rows") |
 | `search.js` | search without source tabs; trending titles before anything is typed |
 | `settings.js` | `rubySettings`: the short Settings for everyone, Lampa's own behind a PIN |
 | `episodes.js` | a series' episodes on its page: season picker, every episode, a click plays it |
@@ -549,15 +551,38 @@ E4 at 40 %, Inception at 30 % → one row of the three, newest first, "S1 E2" / 
   left, move to its end. No row disappears or thins out (the user wanted no fewer rows). Continue watching may
   repeat titles below it. Genre / keyword / people rows are added to the list after that call; they're wrapped
   a tick later, before they load on scroll.
+- **Our suggestion rows** (`suggest.js`, `providers.js`, the user's request 2026-12-25 after seeing Cinejoy's) stand
+  between the personal rows and Lampa's own, in this order. `ContentRows` places a row by a number counted from the top,
+  which moves with how many personal rows a profile has, so their loaders carry a `ruby_order` and `rows.js` puts them
+  right above Lampa's first row.
+  - **Top 10 today:** the first ten of TMDB's `trending/all/day`, films and series together, with large outlined numbers
+    (a CSS counter). It takes the place of "Trending today", the same list with films only. A chart with a gap
+    is wrong, so it keeps titles that a row above has (`ruby_keep`); rows below leave out its titles as usual.
+  - **Christmas films:** keyword 207317 with 300+ votes, by popularity; 1 December to 6 January
+    (`rubyDesktop.christmas`, the snow's dates).
+  - **Because you watched X:** titles related to the last one watched (`rubyDesktop.related`: Trakt's, else TMDB's,
+    shared with "More like this"), without what the profile has watched. With fewer than 6, the title watched before it is
+    tried. The name opens the last 8 watched (thumbs down left out); choosing one fills the same row again.
+  - **Browse by provider:** twelve services. The page is Lampa's own poster grid (`category_full`) with the logo, the name
+    and Movies / TV Shows on top, recognised by its address, so it survives a reload. TMDB's United States lists,
+    subscriptions only; series without news and talk shows, which come out every day and top any list by popularity.
+  - Lampa loads Home six rows at a time and waits for all six: a loader that never answers would hold up the others, so
+    these give up after 9 s.
 - Trimming the drawn cards in the row's `create` event was tried first: by then Lampa has drawn the first
   screenful, and a row trimmed from 13 to 2 cards stayed that way until scrolled sideways.
 
 Checked 2026-10-20 in the dev server: Home's first ten rows keep 8-13 cards each; "In cinemas now" and
-"Trending today" share no title; repeats left only where a row overlaps almost wholly ("Trending this week"),
+"Trending today" (now "Top 10 today") share no title; repeats left only where a row overlaps almost wholly ("Trending this week"),
 at its end.
 
 **Posters** carry no "TV" mark and no rating any more (`desktop.js`), as on Netflix; the rating stays on the
 title page.
+
+Checked 2026-12-25 in the dev server, Chrome at 1440 x 900 and WebKit at 390 x 844: a new profile gets Top 10,
+Christmas films and Browse by provider; one with a history also Because you watched, whose name changes the row and whose
+cards open. Netflix's page: Movies, TV Shows, more posters on scroll, one Back to Home, the same page after a reload.
+Its films match what Cinejoy shows for Netflix. The provider page opened scrolled past its own header at first: Lampa
+focuses the first poster and scrolls it to the top (`toTop` in `providers.js`).
 
 ## Search
 
