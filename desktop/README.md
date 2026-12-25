@@ -173,7 +173,9 @@ profile), shared with the rest of `profiles.json`; without one, the face on the 
 saved before then hold a TMDB cast-portrait path (`/abc.jpg`), which `rubyAvatars.url` still resolves.
 
 **20 profiles at most** (`MAX`, 10 until 2026-12-25). At the limit the picker simply has no Add Profile. The home
-server had reached 10, so nobody new could have joined.
+server had reached 10, so nobody new could have joined. A picker taller than the window scrolls (since 2026-12-25):
+before, it was centred with no scrolling, so 20 profiles on a phone would have put the first row above the window. In Chrome
+that day, 20 tiles: 1,115 px of content in 390×664, 840 in 1440×780, 1,103 in 1920×970; 13 or fewer still fit the last two.
 
 ### Welcome guide
 

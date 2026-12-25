@@ -343,8 +343,13 @@
 
     // ---- UI
     var CSS = [
-        '.ruby-who{position:fixed;inset:0;z-index:10000;background:#141414;display:flex;flex-direction:column;align-items:center;justify-content:center;' +
+        // taller than the window (13 tiles on a phone), it scrolls. Centred by the auto margins around it and not by
+        // justify-content, which would leave the top of a taller list above the window, where no scroll reaches
+        '.ruby-who{position:fixed;inset:0;z-index:10000;background:#141414;display:flex;flex-direction:column;align-items:center;' +
+            'box-sizing:border-box;padding:24px 0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-color:#666 #141414;' +
             'font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Helvetica,Arial,sans-serif;color:#fff;opacity:0;transition:opacity .25s}',
+        '.ruby-who:before,.ruby-who:after{content:"";margin:auto}',
+        '.ruby-who>*{flex-shrink:0}',
         '.ruby-who.show{opacity:1}',
         '.ruby-who h1{font-size:max(3.4vw,28px);font-weight:500;margin:0 0 1.2em;letter-spacing:-.01em}',
         '.ruby-who__list{display:flex;flex-wrap:wrap;justify-content:center;gap:max(2vw,16px);max-width:90vw}',
@@ -469,6 +474,7 @@
             rubyAvatars.gallery(form, draft.img, function (path) { draft.img = path; paint(); });
             form.appendChild(form.querySelector('.ruby-who__actions'));   // Save / Cancel under the pictures
         }
+        r.scrollTop = 0;   // opened from a scrolled list
         setTimeout(function () { input.focus(); }, 50);
         function commit() {
             var name = input.value.trim();
