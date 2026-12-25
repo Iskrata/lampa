@@ -353,11 +353,16 @@
         stopWatching();
         dropFileSubs(data);
         var url = (data && data.url) || '';
-        var c = current = { url: url, at: Date.now(), stuckSince: Date.now(), readySince: 0, idleSince: 0, played: false, lastTime: -1, codecs: '',
+        var c = current = { url: url, at: Date.now(), ticked: Date.now(), stuckSince: Date.now(), readySince: 0, idleSince: 0, played: false, lastTime: -1, codecs: '',
             resume: resumeAt(data), handed: !/\/gst\/[0-9a-f]{40}\/master\.m3u8/i.test(url) };
         watch = setInterval(function () {
             var v = Lampa.PlayerVideo.video();
             if (!v || current !== c) return;
+            // a page that slept (a Mac whose film plays on the TV) saw nothing: that time isn't a stall. Knives Out,
+            // 2026-12-24: over 10 min asleep counted as stuck, so the page switched the film to 720p as it woke
+            var slept = Date.now() - c.ticked - POLL_MS;
+            c.ticked = Date.now();
+            if (slept > POLL_MS) ['stuckSince', 'readySince', 'idleSince'].forEach(function (k) { if (c[k]) c[k] += slept; });
             var moving = rubySwarm.moving(v, c);
             if (moving && v.currentTime > 0.2) c.played = true;
             c.lastTime = v.currentTime;

@@ -267,10 +267,13 @@
     }
 
     // ---- sending: one request at a time, so the server applies changes in the order they were made
-    var sending = false;
+    var sending = false, out = 0;   // out: when the server last said this browser is signed out (0: it isn't)
     function file() { return 'profile-' + state.current + '.json'; }
     function flush(why, keepalive) {
         if (!dirty() || !state.chosen || (sending && why !== 'closing' && why !== 'switch')) return;
+        // signed out: kept, not sent as the page closes (the refusal would come after it is gone, and the changes with
+        // it), and asked again once a minute or when someone comes back to the page
+        if (out && why !== 'before refresh' && why !== 'switch' && (why !== 'changed' || Date.now() - out < 60000)) return;
         if (pending.p !== state.current) {
             log('unsent changes of another profile dropped', { p: pending.p, keys: Object.keys(pending.base) });
             pending = { p: null, base: {} };
@@ -293,6 +296,7 @@
         function done(r) {
             sending = false;
             if (r.status === 200 && r.body) {
+                out = 0;
                 // someone else changed it since this page's copy: their part reaches this page on its next refresh
                 if (r.body.stale) needRefresh = true;
                 state.dataV = r.body.stale ? -1 : r.body.v;
@@ -301,12 +305,23 @@
                 return;
             }
             // 405: the folder answering isn't the profile service yet (a deploy in progress): kept, like an outage
-            if (r.status >= 400 && r.status < 500 && r.status !== 405) return log('changes refused', { status: r.status, answer: r.body, keys: ops.map(function (o) { return o.k; }) });
+            // 401: this browser was signed out while the page was open: kept too, and sent once it signs in again.
+            // Dropped until 2026-12-25: the places one evening's watching saved were gone after the next sign-in
+            if (r.status >= 400 && r.status < 500 && r.status !== 405 && r.status !== 401) return log('changes refused', { status: r.status, answer: r.body, keys: ops.map(function (o) { return o.k; }) });
             // unreachable, a server error, or no service yet: back in the queue, from the value the server still has
             Object.keys(sent.base).forEach(function (k) { pending.base[k] = sent.base[k]; });
             pending.p = sent.p;
             keep();
+            if (r.status === 401) signedOut();
         }
+    }
+    // signed out with the page open: someone who comes back to it (or closes the player) gets the sign-in page, which
+    // any page load gives them (server/auth), once an hour at most
+    function signedOut() {
+        out = Date.now();
+        if (!retry || playing() || out - (+sessionStorage.getItem('ruby_signin') || 0) < 3600000) return;
+        sessionStorage.setItem('ruby_signin', out);
+        location.reload();
     }
     setInterval(function () { flush('changed'); }, SEND_MS);
     document.addEventListener('visibilitychange', function () { if (document.hidden) flush('hidden', true); else refresh('back'); });

@@ -89,6 +89,12 @@ counts.** A browser's copy is only a cache, because Lampa reads its storage sync
   The server applies them to its copy. A page with a stale copy can only add what it changed; it can't put
   its old copy back. Unsent changes wait in `ruby_sync_pending`, so a tab closed too early sends them on its
   next load.
+- **Signed out with the page open** (a 401 from `/sync/`): the changes wait too, asked again once a minute and not sent as
+  the page closes (the refusal would come after it is gone). Coming back to the tab, or closing the player, loads the
+  page again, which gives the sign-in page. Until 2026-12-25 a 401 dropped them like any refused change: one Mac kept playing
+  for an evening after its sign-in ended (the streams have their own token), 17 saves were refused, and the next sign-in took
+  the server's older copy. Checked in headless Chromium, old and new code side by side: an episode's place saved while
+  signed out was gone after signing in again, now it reaches the server.
 - **Reads:** the page takes the server's copy whenever it isn't what the page has. That happens at start,
   when the tab comes back, and after playback (never during it), and the page reloads once so Lampa reads
   it, at the same address (a link to a title stays on that title). A profile switch reads it synchronously
@@ -319,6 +325,11 @@ episode.
      1080p from where the 4K was (0:12 → 0:13). With the speed test held to 2.5 Mbit/s the pick was the 720p
      directly. Not checked: the automatic switch where hls.js plays (a 90 s stall on a slow link), a real Mac
      or iPhone.
+     **A page that slept isn't stalled** (since 2026-12-25, `slept` in `compat.js` `begin`): Knives Out in 4K played on a TV
+     over AirPlay from a Mac whose page made no request for over 10 min (24 Dec, 21:05-21:15:59 UTC). As it woke, all that
+     time counted as the 90 s stall and the film was switched to 720p. The time between two looks of the watch beyond its
+     3 s is left out now, as `swarm.js` already did. Checked with a fake clock on the old and new file: asleep 10 min, no
+     switch; stopped 100 s while awake or after waking, still a switch.
    - **Anime:** the audio remembered per profile; when that audio has nothing, the other one rather than nothing.
    - **Nothing found** (or the search failed): "Can't play this right now" in the middle of the screen, with
      Add to My List. Before, Lampa's raw torrent list opened (Link Click's showed The Simpsons and South Park
@@ -775,6 +786,13 @@ per profile by `profiles.js`). The hash is Lampa's own `Utils.hash(season + epis
   never takes Play back (until 2026-10-25 the newest `updated` stamp won: a Windows tab left paused on S1E17
   since 22 Oct woke, re-saved its old place stamped newest, and Play on Choko boko's S2 E8 played S1 E17).
   The newest stamp still orders "Continue watching".
+- **Watching earlier episodes after the furthest one** (`rewatching`, since 2026-12-25): two or more saved after it, or one
+  when nothing has aired past it, and the last of those is where you are. One profile had The Rookie's finale (S8E18) at
+  99 % from 4 Dec and then watched season 8 from its start: "furthest" said "Watched all", so Play and each warm-up went to
+  S1E1 for 15 episodes, Continue watching left the show out and the episode list opened on season 1. With S9E1 out
+  (6 Jan 2027) it would have been "Next: S9 E1". Checked on that profile's saved progress (now S8E15, 7 min left), two
+  other profiles' and made-up ones: the stale S1E17 tab above still doesn't take you back; a show finished and watched
+  again continues in the second round. Only the player writes progress, one episode at a time, so the stamps say what was watched.
 - **A place without a length:** on AirPlay the video's length can turn Infinity, and Lampa saved S4E10 as 31:04,
   0 %, no length (2026-12-20), which read as never watched: Play went back to S4E9. startat.js (`keepLength`) keeps
   the last length the video had, and `known()` here reads such a place as begun (its percent from the runtime).

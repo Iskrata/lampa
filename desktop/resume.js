@@ -56,6 +56,20 @@
         return v;
     }
 
+    // `at`, the furthest episode, unless earlier ones were watched after it: the last of those then. Two or more of them (a
+    // tab left open saves one again, and that never takes you back: where), or one when nothing has aired past `at`,
+    // where "furthest" only says "Watched all". Someone saw The Rookie's finale, S8E18, then season 8 from its start:
+    // Play and every warm-up went to S1E1 for 15 episodes, and Continue watching left the show out (2026-12-25)
+    function rewatching(views, at) {
+        var last = -1, n = 0;
+        for (var i = 0; i < at; i++) {
+            if (!(views[i].percent > 0) || !views[at].updated || !(views[i].updated > views[at].updated)) continue;
+            n++;
+            if (last < 0 || views[i].updated >= views[last].updated) last = i;
+        }
+        return n > 1 || n && at === views.length - 1 && views[at].percent >= FINISHED ? last : at;
+    }
+
     // -> { state: 'new'|'continue'|'next'|'done', season, episode (what to play), percent, left (s),
     //      last: {season, episode} (last watched), count (aired episodes), from: 'lampa'|'trakt'|null }
     function where(card, done) {
@@ -75,6 +89,7 @@
                 if (v.percent > 0) { at = i; latest = Math.max(latest, v.updated || 0); }
             });
             if (at < 0) return fromTrakt(d, eps, first, out);
+            at = rewatching(views, at);
             var v = views[at], ep = eps[at];
             if (v.percent < FINISHED) {
                 var left = v.duration ? v.duration - v.time : runtime(d) * (1 - v.percent / 100);
