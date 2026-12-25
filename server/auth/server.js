@@ -194,7 +194,7 @@ function handler(opts) {
         const nonce = crypto.randomBytes(16).toString('base64');
         send(res, 200, page(Object.assign({ brand: brand, nonce: nonce }, o)), {
             'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': "default-src 'none'; style-src 'nonce-" + nonce + "'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            'Content-Security-Policy': "default-src 'none'; style-src 'nonce-" + nonce + "'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
             'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Robots-Tag': 'noindex'
         });
     }

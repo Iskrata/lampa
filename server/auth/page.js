@@ -1,6 +1,6 @@
 // The login page (README.md): one password field, in the desktop look (desktop/desktop.js palette, the red
-// wordmark of desktop/nav.js). No script and nothing loaded from anywhere: the CSP allows only its own inline
-// style, and the form posts to /auth/login on this origin.
+// wordmark of desktop/nav.js). No script; the CSP allows only its own inline style and this site's icons and manifest
+// (which the web server hands out without a session), and the form posts to /auth/login on this origin.
 'use strict';
 
 const RED = '#e50914';
@@ -41,7 +41,9 @@ function page(o) {
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#000000">
 <title>${brand}</title>
-<link rel="icon" href="data:,">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+<link rel="manifest" href="/icons/site.webmanifest">
 <style nonce="${o.nonce}">${CSS}</style>
 </head>
 <body>
