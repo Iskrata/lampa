@@ -4,17 +4,18 @@
 // <video>: a master the phone can open (it has a black SDR variant, server/remux/blank.js), with the subtitle
 // tracks, while the TV gets the HDR film from the same address. When AirPlay ends, the video playlist again.
 //
-// Changing the stream takes the video off the TV until the new one plays (0.1-1.6 s: iPhone, iOS 18.7, 2026-12-18,
+// Changing the stream takes the video off the TV until the new one plays (0.1-1.6 s on the user's iPhone, 2026-12-18,
 // lamparemux log). A first try (c224188) took that for AirPlay ending, changed back, and looped. So here:
 //   * after a change, "not on the TV" counts only once it lasted: BACK_MS if the TV had taken the new stream,
 //     TAKE_MS if it never did
 //   * a stream the TV doesn't take or play goes back to the video playlist and isn't tried again
 //   * at most MAX changes to it per film opened
+// The subtitle on (or none) is put on again in the new stream: Lampa would turn on the profile's language.
 // Off unless turned on in Settings, until it has been seen working on a TV.
 (function () {
     'use strict';
 
-    var KEY = 'ruby_air_hdr', BACK_MS = 2000, TAKE_MS = 10000, PLAY_MS = 25000, MAX = 4, TICK_MS = 500;
+    var KEY = 'ruby_air_hdr', BACK_MS = 2000, TAKE_MS = 10000, PLAY_MS = 25000, SUBS_MS = 15000, MAX = 4, TICK_MS = 500;
     var h = null;   // the HDR stream open now: { air, bare, subs, on, at, since, off, taken, moved, changes, done }
 
     function on(v) {
@@ -34,12 +35,35 @@
         h = o && o.air && on() ? { air: o.air, bare: o.url, subs: o.subs, on: false, at: 0, changes: 0, done: false } : null;
     }
 
+    // the subtitle on now, by its name: '' for none, undefined while the stream has no list yet. The page's own list
+    // (customSubs) says it in `selected`; a stream's track in `mode`, which iOS's own player menu changes too
+    function shown(v) {
+        var own = v.customSubs, list = [].filter.call(own || v.textTracks || [], function (t) {
+            return own ? t.index !== -1 : (t.kind === 'subtitles' || t.kind === 'captions') && !t._rubyHint;
+        });
+        var at = list.filter(function (t) { return own ? t.selected : t.mode === 'showing'; })[0];
+        return !list.length ? undefined : at ? at.label : '';
+    }
+
+    // the new stream's tracks, just listed: the same subtitle as before (Safari may list them one by one)
+    function keepSub(subs) {
+        if (!h || h.sub === undefined || Date.now() - h.since > SUBS_MS) return;
+        var pick = subs.filter(function (t) { return t.index !== -1 && t.label === h.sub; })[0];
+        if (h.sub && !pick) return;
+        subs.forEach(function (t) { t.mode = 'disabled'; t.selected = !h.sub && t.index === -1; });
+        if (pick) { pick.mode = 'showing'; pick.selected = true; }
+        Lampa.PlayerVideo.subsview(!!pick);
+    }
+
     function change(v, air, why) {
+        var sub = shown(v);
+        // (a stream left before its tracks came: what was on before it)
+        if (sub !== undefined) h.sub = sub;
         h.on = air;
         h.since = Date.now();
         h.off = h.taken = h.moved = 0;
         if (air) h.changes++;
-        tell((air ? 'to the TV\'s stream' : 'back to the video playlist') + ' at ' + h.at.toFixed(1) + ': ' + why);
+        tell((air ? 'to the TV\'s stream' : 'back to the video playlist') + ' at ' + h.at.toFixed(1) + ': ' + why + ', subtitles ' + (h.sub === undefined ? '?' : h.sub || 'off'));
         if (window.rubyStartAt) rubyStartAt.next(h.at);
         v._rubySubsSeen = false;
         Lampa.PlayerVideo.destroy(true, true);
@@ -47,6 +71,8 @@
             // the page's own subtitles go: the stream has them (Lampa reads its tracks when there is no list)
             Lampa.Player.subtitles([]);
             v.customSubs = null;
+            // (and the line they had on screen: nothing draws over it any more)
+            Lampa.PlayerVideo.render().find('.player-video__subtitles > div').empty();
         }
         Lampa.PlayerVideo.url(air ? h.air : h.bare, true);
         if (!air && h.subs && h.subs.length) Lampa.Player.subtitles(h.subs);
@@ -96,6 +122,8 @@
         if (!window.WebKitPlaybackTargetAvailabilityEvent) return;
         setInterval(tick, TICK_MS);
         document.addEventListener('error', onError, true);
+        // (after player.js, which turns the profile's language on when none is)
+        Lampa.PlayerVideo.listener.follow('subs', function (e) { if (h && e.subs && e.subs.length) setTimeout(function () { keepSub([].slice.call(e.subs)); }, 0); });
         Lampa.Player.listener.follow('destroy', function () { h = null; });
         if (window.rubySwap) rubySwap.follow(function (e) { if (e.type !== 'failed') h = null; });
     }, 100);

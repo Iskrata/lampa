@@ -1242,7 +1242,9 @@ decides.
   doesn't take, doesn't play in 25 s, or that fails goes back once and isn't tried again for that film.
   Checked 2026-12-25 in the iOS 27 simulator with the 18 December events replayed (route off at the change, on 0.5 s after
   playing): one change, the place and Bulgarian kept, one change back at the end; a TV that never takes it: back after 10 s, no
-  second try; an error: back in 0.4 s; setting off: no change. Not checked: a real AirPlay route and a real TV. The log says
+  second try; an error: back in 0.4 s; setting off: no change. The subtitle picked by hand is put on again in the new stream (or
+  none): Lampa would turn on the profile's language there. Checked with English picked on a Bulgarian profile, with subtitles
+  off, and with the profile's own, there and back. Not checked: a real AirPlay route and a real TV. The log says
   `airplay hdr to the TV's stream …` / `back to the video playlist …: <why>`.
 - **Drops from the TV** (the user, 2026-10-25: "it disconnects sometimes, it needs to be open… when I pause
   the TV stops"). The TV is a Samsung "65\" QLED" (AirPlay 2, `User-Agent: AirPlay/2.0 … MFi_AirPlay_Device`),
