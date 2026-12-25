@@ -51,6 +51,8 @@
         // with a mouse, only the button under the cursor lights up: Lampa leaves "focus" on the last one hovered
         // (and on Watch at first), which showed two white buttons or one stuck white
         'body.mouse--controll .full-start__button.focus:not(:hover){background:var(--rb-fill)!important;color:inherit!important}',
+        // a finger points at nothing: after the player closed, the button Lampa gave the focus looked pressed (My List)
+        'body.touch-device .full-start__button.focus:not(.button--play){background:var(--rb-fill)!important;color:inherit!important}',
         '.full-start__button{transition:background-color .15s,color .15s,transform .15s!important}',
         'body.mouse--controll .full-start__button:hover{transform:scale(1.04)}',
         '.full-start__rate,.full-start__pg,.full-start__status{border-radius:.4em}',

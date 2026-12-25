@@ -591,6 +591,9 @@ at its end.
 
 **Posters** carry no "TV" mark and no rating any more (`desktop.js`), as on Netflix; the rating stays on the
 title page.
+On touch the title page's buttons don't show Lampa's focus: after the player closed, My List was white as if pressed
+(measured on the iOS 27 simulator, 2026-12-25). Play is white there anyway.
+
 A title too long for its poster ends in "…": Lampa's `-webkit-box` cut it without one in Chrome and Safari (2026-12-25).
 
 Checked 2026-12-25 in Safari on the iOS 27 simulator (iPhone 17) with real taps: the guide of a new profile, Top 10,
