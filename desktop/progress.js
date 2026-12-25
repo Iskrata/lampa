@@ -26,7 +26,7 @@
         if (!on() || !hash || !Lampa.Torserver.gstWork()) return;
         if (!net) net = new Lampa.Reguest();
         net.timeout(2000);
-        net.silent(Lampa.Torserver.url() + '/gst/' + encodeURIComponent(hash) + '/heartbeat' + (index ? '?index=' + index : ''), function (res) { if (on()) show(res); }, function () {});
+        net.silent(Lampa.Torserver.url() + '/gst/' + encodeURIComponent(hash) + '/heartbeat' + (index ? '?index=' + index + (window.rubyPlay ? '&who=' + rubyPlay.who() : '') : ''), function (res) { if (on()) show(res); }, function () {});
     }
 
     function init() {

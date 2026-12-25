@@ -647,6 +647,18 @@
         });
     }
 
+    // This player, for the remux service (server/remux/README.md "Two devices on one film"): random, one per tab, the same
+    // after a reload
+    var me = '';
+    function who() {
+        try { me = me || sessionStorage.getItem('ruby_who') || ''; } catch (e) { /* no storage: per page load */ }
+        if (!me) {
+            me = Math.random().toString(36).slice(2, 12);
+            try { sessionStorage.setItem('ruby_who', me); } catch (e) { /* as above */ }
+        }
+        return me;
+    }
+
     function init() {
         css();
         setting();
@@ -662,7 +674,14 @@
             var a = Lampa.Activity.active() || {}, card = a.card || a.movie || opened;
             if (card && card.id && !/[?&]tmdb=/.test(u))
                 u += '&tmdb=' + card.id + '&kind=' + (card.original_name || card.first_air_date ? 'tv' : 'movie');
+            u += '&who=' + who();
             return streamLang ? u + '&lang=' + streamLang : u;
+        };
+        // closing a film says which player closes it: another device may be watching the same one
+        var drop = Lampa.Torserver.drop;
+        Lampa.Torserver.drop = function (hash, success, fail) {
+            if (!Lampa.Torserver.gstWork()) return drop.apply(this, arguments);
+            new Lampa.Reguest().silent(Lampa.Torserver.url() + '/gst/remove?hash=' + encodeURIComponent(hash) + '&who=' + who(), success, fail, false, { dataType: 'text' });
         };
         Lampa.Activity.push = function (params) {
             if (params && params.component === 'torrents' && params.movie && !params.ruby_list && !params.from_search && on())
@@ -697,7 +716,7 @@
     // play(card): Play as on its title page (a series where you are), from Continue watching (continue.js)
     window.rubyPlay = { on: on, audio: animeAudio, download: function (movie, target) { start(movie, target, null, true); },
         qualities: qualities, switchTo: switchTo, smaller: smaller, episode: function (show, target) { start(show, target); },
-        play: function (card) { start(card); } };
+        play: function (card) { start(card); }, who: who };
     // release(movie, target, release): open that release and start the same file (swarm.js, when one fails)
     rubyPlay.release = function (movie, target, release) { play(movie, target, release); };
     // ranked(movie): { <res>: [releases, best first] } Play chose from for this title, else null (swarm.js

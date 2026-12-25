@@ -36,7 +36,8 @@ function trim(dir) {
     let bytes = 0, segs = 0;
     for (const f of fs.readdirSync(dir)) {
         const file = path.join(dir, f), m = /^seg(\d+)\.m4s$/.exec(f);
-        if ((m && (+m[1] < p.n - BEHIND || +m[1] > p.n + AHEAD)) || f.endsWith('.tmp')) { fs.rmSync(file, { force: true }); continue; }
+        // (also: where other devices were)
+        if ((m && ![p.n].concat(p.also || []).some(n => +m[1] >= n - BEHIND && +m[1] <= n + AHEAD)) || f.endsWith('.tmp')) { fs.rmSync(file, { force: true }); continue; }
         if (m) segs++;
         bytes += fs.statSync(file).size;
     }

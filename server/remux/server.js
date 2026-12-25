@@ -55,6 +55,8 @@ const warms = require('./warm');
 // a TV on AirPlay asks for nothing while paused, and the phone that sent it may be locked (no heartbeat): its
 // segments stay 2 h, so a resume is served from disk (an AirPlay TV gives up on a segment after 5 s)
 const IDLE_KILL_MS = 60000, IDLE_DROP_MS = 2 * 3600e3, SLOW_MS = 3000;
+// a film closed on one device stays in TorrServer while another was heard of this lately (a paused one's page may sleep)
+const WATCHED_MS = 10 * 60000;
 const sec = ms => (ms / 1000).toFixed(1) + ' s';
 
 // every log line with its time: a slow start or a hang is matched to what the player saw
@@ -92,13 +94,24 @@ async function swarm(hash) {
 
 const LANG_NAMES = { en: 'English', bg: 'Bulgarian', ru: 'Russian' };
 
+// Which player asks: two devices on one film are told apart by it (session.js viewers). Each tab names itself in the
+// stream's address (`who`, desktop/play.js); without it (a page from before 2026-12-25) the address it comes from and its
+// browser. Hashed, it goes into every path of the master, so an AirPlay TV fetching them counts as the page that sent it
+// there, and a restart changes nothing. Not the sign-in cookie: Safari's and a TV's video requests come without it (the
+// access logs of 2026-12-25)
+const crypto = require('crypto');
+const idOf = x => crypto.createHash('sha256').update(x).digest('hex').slice(0, 8);
+const device = req => idOf((req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress) + ' ' + req.headers['user-agent']);
+const viewer = (req, url) => url.searchParams.get('who') ? idOf(url.searchParams.get('who')) : device(req);
+
 // tv: the master for an AirPlay receiver asking for the video playlist (tvMaster): the same folder, the subtitle
 // the page shows turned on. tv.air: the master of an AirPlayed HDR film (airMaster), tv.blank with the SDR variant
-function master(s, tv) {
+function master(s, who, tv) {
     // the title rides along in every path (<file>.<lang>.<kind><tmdb>/): a session made again from a segment
-    // request (after a restart the player carries on without asking for the master) still knows the episode
+    // request (after a restart the player carries on without asking for the master) still knows the episode; and the
+    // viewer (<file>.<lang>[.<kind><tmdb>].v<id>/)
     const src = s.source, m = s.m, tracks = s.tracks();
-    const base = tv ? '' : `${m.index}.${m.lang}${src ? '.' + (src.kind === 'movie' ? 'm' : 't') + src.tmdb : ''}/`;
+    const base = tv ? '' : `${m.index}.${m.lang}${src ? '.' + (src.kind === 'movie' ? 'm' : 't') + src.tmdb : ''}.v${who}/`;
     const lines = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS'];
     // the menu shows NAME, which must be unique; the player picks by LANGUAGE (desktop/player.js)
     const names = new Set();
@@ -135,18 +148,18 @@ const airplayTv = req => /^AirPlay\//.test(req.headers['user-agent'] || '') ||
 // (iOS 27 simulator, the film's own segments, 2026-12-18: "loads nothing" marked PQ, "Media failed to decode"
 // otherwise; the video playlist alone played). The TV fetches the stream itself from the same address, as
 // an AirPlay receiver (airplayTv): it gets a master for that playlist, with the subtitle the page last loaded turned on.
-function tvMaster(req, s, url) {
+function tvMaster(req, s, url, who) {
     return airplayTv(req) && /^(PQ|HLG)$/.test(s.m.videoRange) && !url.searchParams.has('media') &&
-        s.tracks().length ? master(s, { sub: s.pageSub || '' }) : null;
+        s.tracks().length ? master(s, who, { sub: s.subOf(who) }) : null;
 }
 
 // The other way for the same film (desktop/airhdr.js, 2026-12-25): once the video is on the TV, the page changes to this
 // address. The phone gets a master with a black SDR variant beside the HDR one (blank.js): with one, Safari without HDR
 // opens it and has the subtitle tracks, so what is picked on the phone goes to the TV as for any film. The TV asks for the
 // same address and gets the HDR variant alone, never the black one; so does anything that isn't Safari on a phone or Mac.
-function airMaster(req, s) {
+function airMaster(req, s, who) {
     const phone = !airplayTv(req) && /^Mozilla\/5\.0 \((iPhone|iPad|iPod|Macintosh)/.test(req.headers['user-agent'] || '');
-    return { phone, text: master(s, { sub: s.pageSub || '', air: true, blank: phone }) };
+    return { phone, text: master(s, who, { sub: s.subOf(who), air: true, blank: phone }) };
 }
 
 function playlist(s, item, map) {
@@ -304,19 +317,24 @@ async function handle(req, res) {
         // made and warmed instead of making them again; where the player was stays for days (shelf.js).
         // Closing here deleted the folder, so every reopen remade them (2026-12-18, Harry Potter 2160p: segments
         // 127-141 made again at 19:27:23 and 19:29:07 after each close)
-        for (const p of forHash(h)) p.then(s => s.stop(), () => {});
+        // Only this viewer's: until 2026-12-25 one device closing a film stopped it for the other too
+        const who = viewer(req, url);
+        for (const p of forHash(h)) p.then(s => s.leave(who), () => {});
+        const watched = [...live.values()].some(s => s.m.hash.toLowerCase() === h.toLowerCase() && s.watching(WATCHED_MS).some(v => v.id !== who));
         // a download still reading it keeps it (Lampa drops the torrent when its file list or player closes)
-        if (!downloads.reading(h)) await torrserver('/torrents', { action: 'drop', hash: h });
+        if (!watched && !downloads.reading(h)) await torrserver('/torrents', { action: 'drop', hash: h });
         return send(res, 200, 'ok');
     }
     if (hash === 'download' || hash === 'downloads') return downloads.handle(req, res, parts, send);
     if (!/^[0-9a-f]{40}$/i.test(hash || '')) return send(res, 404, 'not found');
 
     if (a === 'heartbeat') {
-        for (const p of forHash(hash)) p.then(s => { s.used = Date.now(); }, () => {});
+        // (a paused player asks for nothing else: its page's heartbeat keeps its run)
+        const from = device(req);
+        for (const p of forHash(hash)) p.then(s => { s.used = Date.now(); s.beatFrom(from, viewer(req, url)); }, () => {});
         const [cache, torrent] = await Promise.all([torrserver('/cache', { action: 'get', hash }), torrserver('/torrents', { action: 'get', hash })]);
         return send(res, 200, JSON.stringify(Object.assign({ Readers: [], Pieces: {} }, cache,
-            { Torrent: torrent || {}, Startup: startup.report(hash, url.searchParams.get('index'), cache, torrent), Swarm: swarms.state(hash.toLowerCase()) })), 'application/json');
+            { Torrent: torrent || {}, Startup: startup.report(hash, url.searchParams.get('index'), cache, torrent, viewer(req, url)), Swarm: swarms.state(hash.toLowerCase()) })), 'application/json');
     }
     if (a === 'master.m3u8') {
         const t0 = Date.now(), index = url.searchParams.get('index') || '1', st = startup.begin(hash, index);
@@ -329,8 +347,9 @@ async function handle(req, res) {
         if (other) return send(res, 409, `another film: this video is ${other}`);
         // languages the file has no subtitles in wait a little for OpenSubtitles: the master lists them or not
         await Promise.all([s.init(), s.ready()]);   // ready before the player asks for it
-        s.newPlayer();
-        send(res, 200, master(s), TYPES.m3u8);
+        const who = viewer(req, url);
+        s.newPlayer(who, device(req));
+        send(res, 200, master(s, who), TYPES.m3u8);
         // its file list at once the next time Lampa adds it (torrserver.js keep)
         keep(hash).catch(e => console.error('keep:', e.message));
         // a session that already existed (a seek, another tab) costs nothing: only its first master is logged
@@ -342,7 +361,8 @@ async function handle(req, res) {
         return;
     }
 
-    const [file, l, title] = (a || '').split('.');
+    const [file, l, ...more] = (a || '').split('.'), title = more.find(x => /^[mt]\d+$/.test(x));
+    const who = (more.map(x => /^v([0-9a-f]{8})$/.exec(x)).find(Boolean) || [])[1] || device(req);
     const s = await session(hash, file, lang(l));
     const t = /^([mt])(\d+)$/.exec(title || '');
     if (t) {
@@ -351,13 +371,13 @@ async function handle(req, res) {
     }
     let m;
     if (b === 'video.m3u8') {
-        const tv = tvMaster(req, s, url);
-        if (tv) console.log(`${hash.slice(0, 8)}:${s.m.index} AirPlay: a master for the TV, subtitles ${s.pageSub || 'off'}`);
+        const tv = tvMaster(req, s, url, who);
+        if (tv) console.log(`${hash.slice(0, 8)}:${s.m.index} AirPlay: a master for the TV, subtitles ${s.subOf(who) || 'off'}`);
         return send(res, 200, tv || playlist(s, i => `seg${i}.m4s`, 'init.mp4'), TYPES.m3u8);
     }
     if (b === 'air.m3u8') {
-        const air = airMaster(req, s);
-        console.log(`${hash.slice(0, 8)}:${s.m.index} AirPlay HDR: ${air.phone ? 'the phone\'s master, with a black SDR variant' : 'the TV\'s master, HDR alone'}, subtitles ${s.pageSub || 'off'}`);
+        const air = airMaster(req, s, who);
+        console.log(`${hash.slice(0, 8)}:${s.m.index} AirPlay HDR: ${air.phone ? 'the phone\'s master, with a black SDR variant' : 'the TV\'s master, HDR alone'}, subtitles ${s.subOf(who) || 'off'}`);
         return send(res, 200, air.text, TYPES.m3u8);
     }
     if (b === 'blank.m3u8') return send(res, 200, playlist(s, i => `blank${i}.m4s`, 'blank.mp4'), TYPES.m3u8);
@@ -368,10 +388,10 @@ async function handle(req, res) {
     if ((m = /^seg(\d+)\.m4s$/.exec(b))) {
         const t0 = Date.now(), bd = s.m.bounds, secs = (bd[+m[1] + 1] - bd[+m[1]]) || 0;
         let served = false;
-        res.on('close', () => { if (!served) releases.paced(hash, s.m.index, +m[1], secs, t0, false); });
+        res.on('close', () => { if (!served) releases.paced(hash, s.m.index, +m[1], secs, t0, false, who); });
         s.askedAt = t0;
-        const made = await fed(hash, s.segment(+m[1]), res, () => s.reading(+m[1]), file);
-        if (!res.destroyed) { served = true; releases.paced(hash, s.m.index, +m[1], secs, t0, true); }
+        const made = await fed(hash, s.segment(+m[1], who), res, () => s.reading(+m[1], who), file);
+        if (!res.destroyed) { served = true; releases.paced(hash, s.m.index, +m[1], secs, t0, true, who); }
         sendFile(res, made, req.headers.range);
         nextEpisode(s, hash, lang(l));
         releases.sent(hash, s.m.index, +m[1], secs, Date.now() - t0);
@@ -381,10 +401,10 @@ async function handle(req, res) {
     }
     if ((m = /^(sub\d+|os[a-z]{2}|mt[a-z]{2})\.m3u8$/.exec(b)) && await s.hasTrack(m[1])) return send(res, 200, playlist(s, i => `${m[1]}-${i}.vtt`), TYPES.m3u8);
     if ((m = /^(sub\d+|os[a-z]{2}|mt[a-z]{2})\.vtt$/.exec(b)) && await s.hasTrack(m[1])) {
-        if (s.pageSub !== m[1]) { s.pageSub = m[1]; s.place(true); }   // the one the page shows (tvMaster)
+        s.setSub(who, m[1]);   // the one the page shows (tvMaster)
         return send(res, 200, await s.subtitleFile(m[1]), TYPES.vtt);
     }
-    if ((m = /^(sub\d+|os[a-z]{2}|mt[a-z]{2})-(\d+)\.vtt$/.exec(b)) && await s.hasTrack(m[1])) return send(res, 200, await s.subtitle(m[1], +m[2]), TYPES.vtt);
+    if ((m = /^(sub\d+|os[a-z]{2}|mt[a-z]{2})-(\d+)\.vtt$/.exec(b)) && await s.hasTrack(m[1])) return send(res, 200, await s.subtitle(m[1], +m[2], who), TYPES.vtt);
     return send(res, 404, 'not found');
 }
 
@@ -393,7 +413,7 @@ setInterval(() => {
     for (const [key, p] of sessions) p.then(s => {
         const idle = Date.now() - s.used;
         if (idle > IDLE_DROP_MS) { s.close(); sessions.delete(key); }
-        else if (idle > IDLE_KILL_MS) s.stop();
+        else s.idle(IDLE_KILL_MS);
     }, () => {});
 }, 15000);
 

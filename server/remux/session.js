@@ -1,14 +1,18 @@
-// One playing torrent file: segments are produced by one ffmpeg at a time, from the segment the player
-// asks for. A request for a segment that is already written is served from disk; one just ahead of ffmpeg
-// waits for it; anything else (a seek) restarts ffmpeg there. ffmpeg is held back (by not reading its
+// One playing torrent file: segments are produced by one ffmpeg run at a time per viewer, from the segment the
+// player asks for. A request for a segment that is already written is served from disk; one just ahead of a run
+// waits for it; anything else (a seek) restarts the viewer's run there. ffmpeg is held back (by not reading its
 // output) once it is AHEAD segments past the player, so a paused film doesn't download to the end, or
 // past a subtitle segment the player waits for, whichever is further.
+//
+// Two devices at different places of one film have a run each (README "Two devices on one film"), into the one folder:
+// what one made serves the other, and where they meet they share a run. Until 2026-12-25 there was one run, and the
+// second device took it: the first waited for a segment nobody made any more until WAIT_MS had passed.
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { Splitter } = require('./mp4');
-const { ffmpegArgs, seekTime, subFiles: runFiles, SUB_LANGS } = require('./media');
+const { ffmpegArgs, seekTime, subFiles, SUB_LANGS } = require('./media');
 const sidecar = require('./sidecar');
 const opensubs = require('./opensubs');
 const translate = require('./translate');
@@ -23,6 +27,14 @@ const cfg = require('./config');
 // for a segment 53 back, deleted by then, and gave up after 9.5 s of a new run
 const FAR_BYTES = 8e9, FAR_FREE = 25e9, FAR_CHECK_MS = 5000;
 const AHEAD = 30, BEHIND = 40, WAIT_MS = 90000, JUMP = 6, SLACK_S = 0.05;
+// ffmpeg runs per file: more than there are places it is watched at, or they take each other's (four players with 3 runs:
+// 83 starts in 34 s, 2026-12-25); a run copies the video and encodes only the sound. A run whose own viewer has NEAR
+// segments ahead gives way while another viewer of the file waits for the torrent. A viewer not heard of for GONE_MS
+// doesn't count any more (server.js IDLE_DROP_MS)
+const RUNS = 6, NEAR = 15, GONE_MS = 2 * 3600e3;
+// these ask for segments too without watching: /gst/warm (`now`: a player waits for that start) and the next episode
+// (prefetch)
+const HELPERS = ['warm', 'now', 'next'];
 // Handover (README "Restarts"): a process handing over to the next one (a deploy) keeps its ffmpeg runs going
 // up to DRAIN_AHEAD segments past the last request (about 5 min), into the folder both processes share. Each
 // running ffmpeg says so in `producer.json` every BEAT_MS; the other process serves those segments from disk
@@ -42,200 +54,48 @@ const MISFITS = 2;
 const shouty = new Set();
 // how often the player's place is written down at most (place)
 const PLACE_MS = 5000;
-const SUB_KEPT_MS = 10 * 60e3;   // the page's subtitle, across a restart (constructor)
+const SUB_KEPT_MS = 10 * 60e3;   // the page's subtitle and the players' places, across a restart (constructor)
 
 // dir -> the Session using it: a folder in use is never cut down or deleted (shelf.js; 2026-11-04 21:00: S3E4 reopened
 // 2 s after /gst/remove, its segments went missing and every request got 500 ENOENT)
 const live = new Map();
 
-class Session {
-    constructor(media, dir) {
-        this.m = media;
-        this.dir = dir;
-        live.set(dir, this);
+// where a run from segment n writes the file's subtitles: names no other live run is writing to
+function runFiles(m, dir, n) {
+    const s = live.get(dir), busy = s ? s.runs.flatMap(r => r.live() ? r.job.subFiles : []) : [];
+    return ['', 'b', 'c', 'd', 'e', 'f'].map(x => subFiles(m, dir, n + x)).find(names => !names.some(f => f && busy.includes(f)));
+}
+
+// One ffmpeg at a time writing segments into a session's folder, for the viewers that go by it. The parts of the
+// session its code names (start, fragment and write are what cutting() hashes: their text can't change) are passed on.
+class Run {
+    constructor(s) {
+        this.s = s;
+        this.m = s.m;
+        this.dir = s.dir;
         this.job = null;
-        this.delay = null;
-        this.lastReq = 0;
         this.subWant = 0;   // ffmpeg may run until this segment for a subtitle request (flow)
-        this.used = Date.now();
-        this.waiters = [];
-        this.filled = new Set();   // where fill() started a run
-        this.cues = media.subs.map(() => new Map());   // per subtitle: "start|text" -> cue
-        // subtitle files of the torrent (media.js sidecars): read whole, once
-        this.sidecars = Promise.all(media.subs.map((s, k) => s.sidecar != null && sidecar.cues(media.hash, s.sidecar, s.lang)
-            .then(cues => { for (const c of cues) this.cues[k].set(c.start.toFixed(3) + '|' + c.text, c); })
-            .catch(e => console.error(`${media.hash.slice(0, 8)}:${media.index} ${e.message}`))));
-        // subtitles from OpenSubtitles (opensubs.js): `source` describes the torrent file, `better` the English
-        // cues that replace subtitle 0 (or are the English track when the file has none), `fitMap` how they were
-        // moved onto the video; `picks`/`found` the searches for languages the file has no subtitles in
-        this.source = null;
-        this.fetched = null;
-        this.ext = null;
-        this.better = null;
-        this.fitMap = null;
-        this.picks = {};
-        this.found = {};
-        this.osLines = {};
-        this.osPick = {};   // the pick osLines were downloaded from
-        this.osFit = {};   // per language: { lines: English lines at the last fit, cues }
-        this.misfits = {};   // per language: downloads left out as not this video (nextPick)
-        this.osFailed = {};   // per language: OpenSubtitles' lines given up on, translated instead (giveUp)
-        this.mtWait = [];   // the starts of the translated segments players wait for (mtCues)
-        this.pumping = {};
-        // subtitle 0 is English when the file has English ones (media.js puts them first)
-        this.english = !!media.subs.length && media.subs[0].lang === 'en';
-        this.fitted = -40;   // caption lines at the last fit (the first at 20)
-        this.checked = false;
-        fs.mkdirSync(dir, { recursive: true });
-        // played before (shelf.js): the lines its runs wrote are placed by the file's delay (readCues)
-        try {
-            const file = path.join(dir, 'place.json'), p = JSON.parse(fs.readFileSync(file, 'utf8'));
-            if (p.delay != null) this.delay = p.delay;
-            // the subtitle the page shows, for a TV that asks just after a restart (server.js tvMaster): it got none then
-            // (found with a test request, 2026-12-24). Not one from an earlier evening: subtitles may be off now
-            if (p.sub && Date.now() - fs.statSync(file).mtimeMs < SUB_KEPT_MS) this.pageSub = p.sub;
-        } catch (e) { /* new */ }
     }
+    get closed() { return this.s.closed; }
+    get delay() { return this.s.delay; }
+    set delay(x) { this.s.delay = x; }
+    set wrote(x) { this.s.wrote = x; }
+    file(n) { return this.s.file(n); }
+    has(n) { return this.s.has(n); }
+    index(t) { return this.s.index(t); }
+    notify() { this.s.notify(); }
+    beat() { this.s.beat(); }
 
-    // where the player is, for what is kept once nobody plays it (shelf.js)
-    place(now) {
-        const at = `${this.lastReq} ${this.delay} ${this.pageSub}`;
-        if (this.placed === at || (!now && Date.now() - (this.placedAt || 0) < PLACE_MS)) return;
-        this.placed = at;
-        this.placedAt = Date.now();
-        try { fs.writeFileSync(path.join(this.dir, 'place.json'), JSON.stringify({ n: this.lastReq, last: this.m.bounds.length - 2, delay: this.delay, sub: this.pageSub })); }
-        catch (e) { /* the next request */ }
+    live() { return !!this.job && !this.job.ended; }
+    // about to write segment n
+    makes(n) { return this.live() && n >= this.job.cur && n <= this.job.cur + JUMP; }
+    viewers() { return [...this.s.viewers.values()].filter(v => v.run === this); }
+    // the place it runs ahead of: the furthest viewer's
+    place() {
+        const all = this.viewers(), people = all.filter(v => !v.helper);
+        return Math.max(...(people.length ? people : all).map(v => v.at), all.length ? 0 : this.job ? this.job.start : 0);
     }
-
-    file(n) { return path.join(this.dir, `seg${n}.m4s`); }
-    has(n) { return fs.existsSync(this.file(n)); }
-
-    // the init segment: a one-second ffmpeg run from the start (same settings as every job)
-    init() {
-        if (this.closed) return Promise.reject(new Error('closed'));
-        const file = path.join(this.dir, 'init.mp4');
-        if (fs.existsSync(file)) return Promise.resolve(file);
-        if (this.initing) return this.initing;
-        this.initing = new Promise((resolve, reject) => {
-            const p = spawn(cfg.ffmpeg, ffmpegArgs(this.m, 0, { duration: 1 }), { stdio: ['ignore', 'pipe', 'pipe'] });
-            let done = false, err = '';
-            const sp = new Splitter({
-                // (a folder deleted meanwhile: an error for this request; thrown in here it stopped the service, 2026-10-22)
-                onInit: buf => { done = true; p.kill(); try { fs.writeFileSync(file, buf); resolve(file); } catch (e) { reject(e); } },
-                onFragment: () => {}
-            });
-            p.stdout.on('data', c => { if (!done) sp.push(c); });
-            p.stderr.on('data', c => { err += c; });
-            p.on('close', () => { this.initing = null; if (!done) reject(new Error('init: ' + err.trim().slice(-300))); });
-        });
-        return this.initing;
-    }
-
-    async segment(n) {
-        if (this.closed) throw new Error('closed');
-        this.used = Date.now();
-        this.lastReq = n;
-        this.prune();
-        this.place();
-        // (wrote: the start a player waits for is there, startup.js. One kept from another day has no run writing it)
-        if (this.has(n)) { this.wrote = true; this.flow(); this.fill(); return this.file(n); }
-        // the other process's ffmpeg is making it (a handover): wait for its file, start our own run only if
-        // that run ends or stops short of n
-        if (this.peerMakes(n)) {
-            await this.until(() => this.has(n) || !this.peerMakes(n), WAIT_MS, BEAT_MS);
-            if (this.has(n)) return this.file(n);
-        }
-        // a missing segment behind the one ffmpeg writes was pruned (or another tab is further on): only a new run
-        // makes it again. Waiting for it held ffmpeg back for good (flow() with lastReq far behind), so nothing read
-        // the torrent and swarm.js called a live swarm dead: VisionQuest on 2026-10-20 at 14:29, a new tab asking
-        // seg0 of a run at about seg70 (README "Dead swarms")
-        const j = this.job;
-        if (!j || j.ended || n < j.cur || n > j.cur + JUMP) this.run(n);
-        else this.flow();
-        await this.until(() => this.has(n), WAIT_MS);
-        return this.file(n);
-    }
-
-    // another process's live ffmpeg run covers segment n (its producer.json is fresh)
-    peerMakes(n) {
-        try {
-            const f = path.join(this.dir, 'producer.json'), p = JSON.parse(fs.readFileSync(f, 'utf8'));
-            if (p.pid === process.pid || Date.now() - fs.statSync(f).mtimeMs >= BEAT_STALE_MS) return false;
-            // the same for every run of this file: the subtitle cues its run wrote are placed by it (readCues)
-            if (this.delay == null && p.delay != null) this.delay = p.delay;
-            return n >= p.start && n <= p.upto;
-        } catch (e) { return false; }
-    }
-
-    // ours: written while a run is alive, deleted when it ends
-    beat() {
-        const j = this.job, f = path.join(this.dir, 'producer.json');
-        try {
-            if (!j || j.ended) return fs.rmSync(f, { force: true });
-            const tmp = f + '.' + process.pid;
-            fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, start: j.start, cur: j.cur, upto: this.lastReq + Math.min(this.ahead(), DRAIN_AHEAD), delay: this.delay }));
-            fs.renameSync(tmp, f);
-        } catch (e) { /* the next beat */ }
-    }
-
-    ahead() {
-        if (this.draining) return DRAIN_AHEAD;
-        if (swarm.othersWait(this.m.hash.toLowerCase())) return AHEAD;
-        return Math.max(AHEAD, this.room());
-    }
-
-    // how many segments FAR_BYTES are, 0 while the disk has under FAR_FREE
-    room() {
-        if (Date.now() - (this.farAt || 0) > FAR_CHECK_MS) {
-            this.farAt = Date.now();
-            let free = 0;
-            try { const d = fs.statfsSync(this.dir); free = d.bavail * d.bsize; } catch (e) { /* AHEAD then */ }
-            const b = this.m.bounds, each = this.m.bandwidth / 8 * b[b.length - 1] / (b.length - 1);
-            this.far = free > FAR_FREE && each > 0 ? Math.floor(FAR_BYTES / each) : 0;
-        }
-        return this.far;
-    }
-
-    // the first segment from the player's place on that isn't made (past the last one: all of them are)
-    gap() {
-        let n = this.lastReq;
-        while (n < this.m.bounds.length - 1 && this.has(n)) n++;
-        return n;
-    }
-    whole() { return this.gap() >= this.m.bounds.length - 1; }
-
-    // No run is going and the player is served from disk (a run ended at video made before, the service restarted):
-    // start at the gap before the player gets there. Once per place: one ffmpeg makes nothing at isn't tried again
-    fill() {
-        if (this.closed || this.draining || (this.job && !this.job.ended)) return;
-        const n = this.gap();
-        if (n >= this.m.bounds.length - 1 || n - this.lastReq > this.ahead() - 10 || this.filled.has(n) || this.peerMakes(n)) return;
-        this.filled.add(n);
-        this.run(n);
-    }
-
-    // the next episode, made while the one before plays from disk (server.js): left alone once someone plays it
-    prefetch() {
-        if (Date.now() - (this.askedAt || 0) < 10 * 60e3) return;
-        this.used = Date.now();
-        if (this.job && !this.job.ended) this.flow(); else this.fill();
-    }
-
-    // Handover: run ahead further, and say whether this session's work is done (no run, or one held back)
-    drain() {
-        this.draining = true;
-        this.flow();
-    }
-    drained() {
-        const j = this.job;
-        return !j || j.ended || j.paused;
-    }
-
-    // is ffmpeg reading the torrent for segment n now? (a run held back by flow() asks it for nothing: swarm.js)
-    reading(n) {
-        const j = this.job;
-        return !!j && !j.ended && !j.paused && n >= j.start;
-    }
+    fill() { for (const v of this.viewers()) this.s.fill(v); }
 
     // A run from a place an earlier run started at finds that run's subtitle files, and ffmpeg ends at once ("File
     // exists"), so the player waited for good: a film played again from the same place after its segments were deleted
@@ -245,10 +105,11 @@ class Session {
         this.stop();
         runFiles(this.m, this.dir, n).forEach((f, k) => {
             if (!f || !fs.existsSync(f)) return;
-            this.readCues(k);
+            this.s.readCues(k);
             // (Windows: the ffmpeg just stopped may hold it for a moment)
             try { fs.rmSync(f, { recursive: true, maxRetries: 5, retryDelay: 50 }); } catch (e) { console.error(`${f}: ${e.message}`); }
         });
+        this.at = Date.now();
         this.start(n);
     }
 
@@ -285,9 +146,9 @@ class Session {
 
     stop() {
         const j = this.job;
-        if (j && !j.ended) { j.killed = true; j.proc.kill(); this.filled.delete(j.start); }
+        if (j && !j.ended) { j.killed = true; j.proc.kill(); this.s.filled.delete(j.start); }
         this.job = null;
-        if (this.placedAt) this.place(true);
+        if (this.s.placedAt) this.s.place(true);
         clearInterval(this.beating);
         this.beat();
     }
@@ -310,13 +171,6 @@ class Session {
         j.frags.push(buf);
         swarm.progress(this.m.hash.toLowerCase());
         this.flow();
-    }
-
-    index(t) {   // last segment starting at or before t (with a little slack)
-        const b = this.m.bounds;
-        let lo = 0, hi = b.length - 2;
-        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (b[mid] <= t + SLACK_S) lo = mid; else hi = mid - 1; }
-        return lo;
     }
 
     // A segment already on disk is kept, not replaced: a run started behind it (a seek back, a TV asking an
@@ -358,20 +212,338 @@ class Session {
     flow() {
         const j = this.job;
         if (!j || j.ended) return;
-        const ahead = j.cur - this.lastReq, max = this.ahead();
+        const ahead = j.cur - this.place(), max = this.s.ahead(this);
         if (!j.paused && ahead > max && j.cur > this.subWant) { j.paused = true; j.proc.stdout.pause(); }
         else if (j.paused && (ahead < max - 10 || j.cur <= this.subWant)) { j.paused = false; j.proc.stdout.resume(); }
     }
+}
 
+class Session {
+    constructor(media, dir) {
+        this.m = media;
+        this.dir = dir;
+        live.set(dir, this);
+        this.runs = [];
+        this.viewers = new Map();   // id -> { id, at (the last segment asked for), used, run, waits, opened, asked, got, left, from, sub }
+        this.delay = null;
+        this.lastReq = 0;   // the last segment asked for, by any viewer
+        this.used = Date.now();
+        this.waiters = [];
+        this.filled = new Set();   // where fill() started a run
+        this.cues = media.subs.map(() => new Map());   // per subtitle: "start|text" -> cue
+        // subtitle files of the torrent (media.js sidecars): read whole, once
+        this.sidecars = Promise.all(media.subs.map((s, k) => s.sidecar != null && sidecar.cues(media.hash, s.sidecar, s.lang)
+            .then(cues => { for (const c of cues) this.cues[k].set(c.start.toFixed(3) + '|' + c.text, c); })
+            .catch(e => console.error(`${media.hash.slice(0, 8)}:${media.index} ${e.message}`))));
+        // subtitles from OpenSubtitles (opensubs.js): `source` describes the torrent file, `better` the English
+        // cues that replace subtitle 0 (or are the English track when the file has none), `fitMap` how they were
+        // moved onto the video; `picks`/`found` the searches for languages the file has no subtitles in
+        this.source = null;
+        this.fetched = null;
+        this.ext = null;
+        this.better = null;
+        this.fitMap = null;
+        this.picks = {};
+        this.found = {};
+        this.osLines = {};
+        this.osPick = {};   // the pick osLines were downloaded from
+        this.osFit = {};   // per language: { lines: English lines at the last fit, cues }
+        this.misfits = {};   // per language: downloads left out as not this video (nextPick)
+        this.osFailed = {};   // per language: OpenSubtitles' lines given up on, translated instead (giveUp)
+        this.mtWait = [];   // the starts of the translated segments players wait for (mtCues)
+        this.pumping = {};
+        // subtitle 0 is English when the file has English ones (media.js puts them first)
+        this.english = !!media.subs.length && media.subs[0].lang === 'en';
+        this.fitted = -40;   // caption lines at the last fit (the first at 20)
+        this.checked = false;
+        fs.mkdirSync(dir, { recursive: true });
+        // played before (shelf.js): the lines its runs wrote are placed by the file's delay (readCues)
+        try {
+            const file = path.join(dir, 'place.json'), p = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (p.delay != null) this.delay = p.delay;
+            // the subtitle the page shows, for a TV that asks just after a restart (server.js tvMaster): it got none then
+            // (found with a test request, 2026-12-24). Not one from an earlier evening: subtitles may be off now
+            if (Date.now() - fs.statSync(file).mtimeMs < SUB_KEPT_MS) {
+                if (p.sub) this.pageSub = p.sub;
+                // the players of the process before, until each has asked here (prune): the first to ask had the
+                // other one's video deleted
+                this.before = { at: [p.n].concat(p.also || []), until: Date.now() + SUB_KEPT_MS };
+            }
+        } catch (e) { /* new */ }
+    }
+
+    // where the players are, for what is kept once nobody plays it (shelf.js)
+    place(now) {
+        const also = this.places().filter(n => n !== this.lastReq);
+        const at = `${this.lastReq} ${also} ${this.delay} ${this.pageSub}`;
+        if (this.placed === at || (!now && Date.now() - (this.placedAt || 0) < PLACE_MS)) return;
+        this.placed = at;
+        this.placedAt = Date.now();
+        try { fs.writeFileSync(path.join(this.dir, 'place.json'), JSON.stringify({ n: this.lastReq, also, last: this.m.bounds.length - 2, delay: this.delay, sub: this.pageSub })); }
+        catch (e) { /* the next request */ }
+    }
+
+    file(n) { return path.join(this.dir, `seg${n}.m4s`); }
+    has(n) { return fs.existsSync(this.file(n)); }
+
+    // the init segment: a one-second ffmpeg run from the start (same settings as every job)
+    init() {
+        if (this.closed) return Promise.reject(new Error('closed'));
+        const file = path.join(this.dir, 'init.mp4');
+        if (fs.existsSync(file)) return Promise.resolve(file);
+        if (this.initing) return this.initing;
+        this.initing = new Promise((resolve, reject) => {
+            const p = spawn(cfg.ffmpeg, ffmpegArgs(this.m, 0, { duration: 1 }), { stdio: ['ignore', 'pipe', 'pipe'] });
+            let done = false, err = '';
+            const sp = new Splitter({
+                // (a folder deleted meanwhile: an error for this request; thrown in here it stopped the service, 2026-10-22)
+                onInit: buf => { done = true; p.kill(); try { fs.writeFileSync(file, buf); resolve(file); } catch (e) { reject(e); } },
+                onFragment: () => {}
+            });
+            p.stdout.on('data', c => { if (!done) sp.push(c); });
+            p.stderr.on('data', c => { err += c; });
+            p.on('close', () => { this.initing = null; if (!done) reject(new Error('init: ' + err.trim().slice(-300))); });
+        });
+        return this.initing;
+    }
+
+    // who asks: an id per player (server.js viewer), or a helper
+    viewer(id = '') {
+        if (!this.viewers.has(id)) this.viewers.set(id, { id, at: null, used: 0, run: null, waits: 0, helper: HELPERS.includes(id) });
+        return this.viewers.get(id);
+    }
+    // the places people were at (kept until GONE_MS, also of one who closed the film: it may come back)
+    places() { return [...this.viewers.values()].filter(v => !v.helper && v.at != null).map(v => v.at); }
+    // the people heard of in the last `ms` who didn't close the film
+    watching(ms) { return [...this.viewers.values()].filter(v => !v.helper && !v.left && Date.now() - v.used < ms); }
+
+    async segment(n, who) {
+        if (this.closed) throw new Error('closed');
+        const v = this.viewer(who);
+        this.used = v.used = Date.now();
+        v.at = n;
+        v.left = false;
+        if (!v.asked) { v.asked = true; v.got = false; }
+        const got = () => { v.got = true; if (v.helper && v.id !== 'next') this.warmedAt = Date.now(); };
+        if (!v.helper || !this.watching(GONE_MS).length) this.lastReq = n;
+        this.prune();
+        this.place();
+        // (wrote: the start a player waits for is there, startup.js. One kept from another day has no run writing it)
+        if (this.has(n)) { this.wrote = true; got(); this.flow(); this.fill(v); return this.file(n); }
+        v.waits++;
+        try {
+            // the other process's ffmpeg is making it (a handover): wait for its file, start our own run only if
+            // that run ends or stops short of n
+            if (this.peerMakes(n)) {
+                await this.until(() => this.has(n) || !this.peerMakes(n), WAIT_MS, BEAT_MS);
+                if (this.has(n)) { got(); return this.file(n); }
+            }
+            const run = this.make(v, n);
+            // (a run taken from this viewer won't make it: an answer now, the player asks again)
+            await this.until(() => this.has(n) || v.run !== run, WAIT_MS);
+            if (!this.has(n)) throw new Error('its run went elsewhere');
+            got();
+            return this.file(n);
+        } finally { v.waits--; this.flow(); }
+    }
+
+    // The run that makes segment n for this viewer: one about to write it, whoever it is for, else a run started there.
+    // A missing segment behind the one ffmpeg writes was pruned: only a new run makes it again. Waiting for it held
+    // ffmpeg back for good, so nothing read the torrent and swarm.js called a live swarm dead: VisionQuest on 2026-10-20
+    // at 14:29, a new tab asking seg0 of a run at about seg70 (README "Dead swarms")
+    make(v, n) {
+        const r = [v.run, ...this.runs].find(x => x && x.makes(n));
+        if (r) this.follow(v, r);
+        else {
+            const own = this.runFor(v);
+            for (const x of this.viewers.values()) if (x !== v && x.run === own) x.run = null;
+            this.follow(v, own);
+            own.run(n);
+            this.notify();   // (whoever had it)
+        }
+        this.flow();
+        return v.run;
+    }
+
+    // the run to start for a viewer: its own, unless someone else goes by it too (it stays with them); one nobody watches
+    // by; a new one; the one longest without a request
+    runFor(v) {
+        const others = r => [...this.viewers.values()].filter(x => x !== v && x.run === r && !x.helper);
+        if (v.run && !others(v.run).length) return v.run;
+        const idle = this.runs.filter(r => !others(r).length), free = idle.find(r => !r.live());
+        if (free) return free;
+        if (this.runs.length < RUNS) { this.runs.push(new Run(this)); return this.runs[this.runs.length - 1]; }
+        if (idle.length) return idle[0];
+        if (v.helper) throw new Error('every run has a viewer');
+        const last = r => Math.max(...others(r).map(x => x.used));
+        return this.runs.slice().sort((a, b) => last(a) - last(b))[0];
+    }
+
+    // the player's start is there (startup.js): the first segment this viewer asked for, or, before it asked, one a warm-up
+    // made since it opened the film (Safari gets the stream only then, desktop/compat.js started). Not one another device had
+    started(who) {
+        const v = this.viewers.get(who);
+        if (!v || !v.opened) return !!this.wrote;   // (a page that doesn't say who it is)
+        return v.asked ? !!v.got : (this.warmedAt || 0) >= v.opened;
+    }
+
+    // the subtitle a viewer's page shows (server.js tvMaster); pageSub: the last one shown on any, for after a restart
+    subOf(who) { const v = this.viewers.get(who); return (v && v.sub) || this.pageSub || ''; }
+    setSub(who, id) {
+        const v = this.viewer(who);
+        if (v.sub === id && this.pageSub === id) return;
+        v.sub = this.pageSub = id;
+        this.place(true);
+    }
+
+    // a page's heartbeat: its viewer is there, though it asks for no video
+    beatFrom(from, who) { for (const v of this.viewers.values()) if (v.id === who || v.from === from) v.used = Date.now(); }
+
+    // from now on this viewer goes by that run (null: none); one nobody goes by any more stops
+    follow(v, run) {
+        const was = v.run;
+        v.run = run;
+        if (was && was !== run && ![...this.viewers.values()].some(x => x.run === was)) was.stop();
+    }
+
+    // a viewer closed the film, or a helper is done: its run stops, unless someone else goes by it
+    leave(id) {
+        const v = this.viewers.get(id);
+        if (!v) return;
+        if (v.helper) this.viewers.delete(id);
+        v.left = true;
+        this.follow(v, null);
+        this.flow();
+    }
+
+    // runs of viewers not heard of for `ms` stop; their place stays (place, prune) until GONE_MS
+    idle(ms) {
+        for (const v of [...this.viewers.values()]) {
+            const quiet = Date.now() - v.used;
+            if (quiet > ms) this.follow(v, null);
+            if (quiet > GONE_MS) this.viewers.delete(v.id);
+        }
+    }
+
+    // the run last started that is still going (startup.js)
+    get job() { const r = this.going()[0]; return r ? r.job : null; }
+    // the runs going, the last started first
+    going() { return this.runs.filter(r => r.live()).sort((a, b) => b.at - a.at); }
+
+    // another process's live ffmpeg run covers segment n (its producer.json is fresh)
+    peerMakes(n) {
+        try {
+            const f = path.join(this.dir, 'producer.json'), p = JSON.parse(fs.readFileSync(f, 'utf8'));
+            if (p.pid === process.pid || Date.now() - fs.statSync(f).mtimeMs >= BEAT_STALE_MS) return false;
+            // the same for every run of this file: the subtitle cues its run wrote are placed by it (readCues)
+            if (this.delay == null && p.delay != null) this.delay = p.delay;
+            // (one behind it that isn't there was pruned: that run won't make it again. A test on 2026-12-25: the player
+            // waited 20 s, until it asked again after the other process had ended)
+            return (p.runs || [p]).some(r => n >= r.cur && n <= r.upto);
+        } catch (e) { return false; }
+    }
+
+    // ours: written while a run is alive, deleted when none is. `runs`: all of them; the newest one's numbers beside it
+    // are for a process from before 2026-12-25
+    beat() {
+        const f = path.join(this.dir, 'producer.json');
+        const runs = this.going().map(r => ({ start: r.job.start, cur: r.job.cur, upto: r.place() + Math.min(this.ahead(r), DRAIN_AHEAD) }));
+        try {
+            if (!runs.length) return fs.rmSync(f, { force: true });
+            const tmp = f + '.' + process.pid;
+            fs.writeFileSync(tmp, JSON.stringify(Object.assign({ pid: process.pid, delay: this.delay, runs }, runs[0])));
+            fs.renameSync(tmp, f);
+        } catch (e) { /* the next beat */ }
+    }
+
+    // how far past its viewer a run may be
+    ahead(run) {
+        if (this.draining) return DRAIN_AHEAD;
+        for (const v of this.viewers.values()) if (v.waits && (!v.helper || v.id === 'now') && v.run !== run) return NEAR;
+        if (swarm.othersWait(this.m.hash.toLowerCase())) return AHEAD;
+        return Math.max(AHEAD, this.room());
+    }
+
+    // how many segments FAR_BYTES are, 0 while the disk has under FAR_FREE
+    room() {
+        if (Date.now() - (this.farAt || 0) > FAR_CHECK_MS) {
+            this.farAt = Date.now();
+            let free = 0;
+            try { const d = fs.statfsSync(this.dir); free = d.bavail * d.bsize; } catch (e) { /* AHEAD then */ }
+            const b = this.m.bounds, each = this.m.bandwidth / 8 * b[b.length - 1] / (b.length - 1);
+            this.far = free > FAR_FREE && each > 0 ? Math.floor(FAR_BYTES / each) : 0;
+        }
+        return this.far;
+    }
+
+    // the first segment from a viewer's place on that isn't made (past the last one: all of them are)
+    gap(from = this.lastReq) {
+        let n = from;
+        while (n < this.m.bounds.length - 1 && this.has(n)) n++;
+        return n;
+    }
+    whole() { return this.gap() >= this.m.bounds.length - 1; }
+
+    // No run is going for this viewer, served from disk (a run ended at video made before, the service restarted):
+    // start at the gap before the player gets there, or go by the run that is about to write it. Once per place: one
+    // ffmpeg makes nothing at isn't tried again
+    fill(v) {
+        if (this.closed || this.draining || (v.run && v.run.live())) return;
+        const n = this.gap(v.at);
+        if (n >= this.m.bounds.length - 1 || n - v.at > this.ahead(v.run) - 10) return;
+        const going = this.runs.some(r => r.makes(n));
+        if (!going && (this.filled.has(n) || this.peerMakes(n))) return;
+        if (!going) this.filled.add(n);
+        this.make(v, n);
+    }
+
+    // the next episode, made while the one before plays from disk (server.js): left alone once someone plays it
+    prefetch() {
+        if (Date.now() - (this.askedAt || 0) < 10 * 60e3) return;
+        const v = this.viewer('next');
+        this.used = v.used = Date.now();
+        v.at = this.lastReq;
+        if (v.run && v.run.live()) this.flow(); else this.fill(v);
+    }
+
+    // Handover: run ahead further, and say whether this session's work is done (no run, or one held back)
+    drain() {
+        this.draining = true;
+        this.flow();
+    }
+    drained() { return this.runs.every(r => !r.live() || r.job.paused); }
+
+    // is ffmpeg reading the torrent for segment n now? (a run held back by flow() asks it for nothing: swarm.js)
+    reading(n, who) {
+        const v = this.viewers.get(who || ''), r = v && v.run;
+        return !!r && r.live() && !r.job.paused && n >= r.job.start;
+    }
+
+    index(t) {   // last segment starting at or before t (with a little slack)
+        const b = this.m.bounds;
+        let lo = 0, hi = b.length - 2;
+        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (b[mid] <= t + SLACK_S) lo = mid; else hi = mid - 1; }
+        return lo;
+    }
+
+    flow() { for (const r of this.runs) r.flow(); }
+    stop() { for (const r of this.runs) r.stop(); }
+
+    // Video behind the viewers goes: what is further back than each one's reach, and between two of them what the one
+    // behind won't get to before it is far from both. (Ahead of the last viewer nothing goes: it was made for a skip back)
     prune() {
         let names;
         // the folder is gone (deleted by hand, or by the other install): made again, or every segment fails
         try { names = fs.readdirSync(this.dir); } catch (e) { fs.mkdirSync(this.dir, { recursive: true }); return; }
-        const first = this.lastReq - Math.max(BEHIND, this.room());
+        const at = this.places();
+        if (!at.length) at.push(this.lastReq);
+        if (this.before && Date.now() < this.before.until) at.push(...this.before.at);
+        const back = Math.max(BEHIND, this.room()), on = Math.max(AHEAD, this.room()) + JUMP, last = Math.max(...at);
+        const old = n => n < last && !at.some(x => n >= x - back && n <= x + on);
         for (const f of names) {
             const m = /^seg(\d+)\.m4s$/.exec(f);
             // (a segment being sent right now can't be deleted on Windows: the next prune gets it)
-            if (m && +m[1] < first) try { fs.rmSync(path.join(this.dir, f), { force: true }); } catch (e) { /* next time */ }
+            if (m && old(+m[1])) try { fs.rmSync(path.join(this.dir, f), { force: true }); } catch (e) { /* next time */ }
         }
     }
 
@@ -457,21 +629,24 @@ class Session {
     // the ones that differ. On 2026-12-22 a seek back got OpenSubtitles' lines where the TV captions had come before
     // (S4E12, sub0-183 to 190), and both showed, one above the other; each new fit moves lines too. In the
     // folder, so a restart answers the same; a new player starts afresh (newPlayer).
-    async subtitle(id, n) {
+    async subtitle(id, n, who) {
         this.used = Date.now();
+        const v = this.viewers.get(who || '');
+        if (v) v.used = this.used;
         if (this.noOwn(id)) id = 'osen';
-        const said = path.join(this.dir, `said-${id}-${n}.txt`);
+        const said = path.join(this.dir, `${this.said(who)}${id}-${n}.txt`);
         try { return fs.readFileSync(said, 'utf8'); } catch (e) { /* the first time */ }
         const from = this.m.bounds[n], to = this.m.bounds[n + 1];
-        // only the running ffmpeg writes them: none, or one from a later segment (a seek), never will. Video made here means
+        // only this viewer's running ffmpeg writes them: none, or one from a later segment (a seek), never will. Video made here means
         // an earlier run wrote the lines too: on 2026-12-22 Safari asked for the pruned seg232 at seg285, and with a new run
         // at 232, sub0-285 waited for it to come by, four requests of 4.8 s in a row
-        const passed = () => { const j = this.job; return !j || n < j.start || j.cur > n || j.ended || this.has(n); };
+        const job = () => v && v.run && v.run.job;
+        const passed = () => { const j = job(); return !j || n < j.start || j.cur > n || j.ended || this.has(n); };
         // (a translation waits for the file's own English it is made from)
         const own = /^sub(\d+)$/.exec(id) || (/^mt/.test(id) && this.english && !this.better && [id, '0']);
         if (own && this.m.subs[+own[1]].sidecar == null && !passed()) {
             // just past ffmpeg: let it on; far past it is a seek, and the video request restarts ffmpeg there
-            if (n <= this.job.cur + JUMP) { this.subWant = Math.max(this.subWant, n + 1); this.flow(); }
+            if (n <= job().cur + JUMP) { v.run.subWant = Math.max(v.run.subWant, n + 1); this.flow(); }
             await this.until(passed, WAIT_MS).catch(() => {});
         }
         // A line across the segment's end is cut there, the rest in the next segment. Repeated whole in both
@@ -492,8 +667,12 @@ class Session {
     }
 
     // a player asked for the master: it has no lines yet, so it gets the best ones known
-    newPlayer() {
-        try { for (const f of fs.readdirSync(this.dir)) if (f.startsWith('said-')) fs.rmSync(path.join(this.dir, f), { force: true }); } catch (e) { /* none */ }
+    said(who) { return who ? `said-${who}-` : 'said-'; }
+    newPlayer(who, from) {
+        // (from: the device the page is on, for heartbeats that don't name the viewer)
+        Object.assign(this.viewer(who), { from, used: Date.now(), opened: Date.now(), left: false, asked: false });
+        const mine = new RegExp(`^${this.said(who)}(sub\\d+|os[a-z]{2}|mt[a-z]{2})-`);
+        try { for (const f of fs.readdirSync(this.dir)) if (mine.test(f)) fs.rmSync(path.join(this.dir, f), { force: true }); } catch (e) { /* none */ }
     }
 
     // WebVTT for one whole track, as far as it is known: for a player given subtitles as a file instead of in
@@ -714,7 +893,7 @@ class Session {
         let names;
         try { names = fs.readdirSync(this.dir); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
         for (const f of names) {
-            const run = new RegExp(`^sub${k}-(\\d+)\\.vtt$`).exec(f);
+            const run = new RegExp(`^sub${k}-(\\d+)[b-f]?\\.vtt$`).exec(f);
             if (!run) continue;
             // each run's subtitle times start at its -ss; shown in step with the video (mp4.js)
             const shift = seekTime(this.m, this.m.bounds[+run[1]]) + (this.delay || 0);
@@ -744,7 +923,8 @@ class Session {
 }
 
 // the code here that decides what is in a segment (server.js keepCache: segments cut by other code don't mix)
-const cutting = () => ['init', 'start', 'fragment', 'index', 'write'].map(k => String(Session.prototype[k])).join('\n') + SLACK_S;
+const cutting = () => [Session.prototype.init, Run.prototype.start, Run.prototype.fragment, Session.prototype.index, Run.prototype.write]
+    .map(String).join('\n') + SLACK_S;
 
 // "[hh:]mm:ss.mmm" in seconds, each field with its own sign as ffmpeg writes times before 0 ("00:-1.-700")
 function vttSec(t) {

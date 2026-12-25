@@ -127,9 +127,11 @@
     // playing), without it START_READY_MS never applied
     function heartbeat(url) {
         var m = /^(.*\/gst\/[0-9a-f]{40})\//i.exec(url), index = /[?&]index=(\d+)/.exec(url);
+        // (who: this player's start, not that of another device on the same film)
+        var me = /[?&](who=\w+)/.exec(url);
         if (!m) return Promise.resolve(null);
         var late = new Promise(function (r) { setTimeout(function () { r(null); }, 8000); });
-        return Promise.race([fetch(m[1] + '/heartbeat' + (index ? '?index=' + index[1] : ''), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }, function () { return null; }), late]);
+        return Promise.race([fetch(m[1] + '/heartbeat' + (index ? '?index=' + index[1] + (me ? '&' + me[1] : '') : ''), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }, function () { return null; }), late]);
     }
 
     function attr(line, name) {

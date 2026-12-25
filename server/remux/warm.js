@@ -84,7 +84,9 @@ async function warm(q, session, left = () => false) {
     if (running.has(key)) throw fail(409, 'already warming');
     running.add(key);
     const now = !!(like || q.get('now')), gone = () => !now && !!link && left();
-    let started = () => {}, gave = 0;
+    let started = () => {}, gave = 0, into = null;
+    // (session.js: `warm` gives way to people watching this file, a start a player waits for doesn't)
+    const me = now ? 'now' : 'warm';
     // a player has this very file: its run is the player's too, never left
     const played = s => Date.now() - (s.askedAt || 0) < 60000 || swarm.waitsFor(hash, index);
     const giveWay = s => gave < GIVE_MS && !played(s) && swarm.othersWait(hash, index);
@@ -109,15 +111,15 @@ async function warm(q, session, left = () => false) {
             index = String(f.id);
         }
         if (q.get('now')) started = swarm.starting(hash, index);
-        const s = await session(hash, index, lang), opened = Date.now();
+        const s = into = await session(hash, index, lang), opened = Date.now();
         await s.init();
         const pct = Math.min(Math.max(+q.get('pct') || 0, 0), 99), b = s.m.bounds;
         // what this call made (segments not on disk before), and how long that took: how fast the torrent keeps up
-        let made = 0, madeS = 0, mine = 0;
+        let made = 0, madeS = 0;
         const make = async (n1, n2) => {
             for (let n = n1; n <= n2; n++) {
-                const had = s.has(n), t1 = mine = Date.now();
-                if (now || had) await s.segment(n);
+                const had = s.has(n), t1 = Date.now();
+                if (now || had) await s.segment(n, me);
                 else for (;;) {
                     if (gone()) throw fail(499, 'the page that asked is gone');
                     if (giveWay(s)) {
@@ -126,12 +128,11 @@ async function warm(q, session, left = () => false) {
                         gave += Date.now() - t;
                         continue;
                     }
-                    mine = Date.now();
-                    const until = { over: false }, seg = s.segment(n);
+                    const until = { over: false }, seg = s.segment(n, me);
                     seg.catch(() => {});
                     try { await Promise.race([seg, interrupted(s, until)]); } finally { until.over = true; }
                     if (s.has(n)) break;
-                    if (!played(s)) s.stop();
+                    if (!played(s)) s.leave(me);
                 }
                 if (!had) { made += Date.now() - t1; madeS += b[n + 1] - b[n]; }
             }
@@ -156,8 +157,6 @@ async function warm(q, session, left = () => false) {
         if (!fit && Date.now() - (warmed.get(done) || 0) < AGAIN_MS && s.has(from) && s.has(to)) return { hash, index, segments: [from, to], took: Date.now() - t0, again: true, ...facts() };
         // one segment after another, as a player asks for them (one ffmpeg run from `from`)
         await make(from, to);
-        // nobody else asked for anything meanwhile: ffmpeg would read on 30 segments for nobody
-        if (s.used - mine < 20) s.stop();
         warmed.set(done, Date.now());
         if (warmed.size > 500) warmed.delete(warmed.keys().next().value);
         keep(hash).catch(e => console.error('keep:', e.message));
@@ -171,6 +170,8 @@ async function warm(q, session, left = () => false) {
         if (e.status === 499) console.log(`warm ${hash.slice(0, 8)}:${index} left after ${sec(Date.now() - t0)}: ${e.message}`);
         throw e;
     } finally {
+        // (its run goes on only if a player goes by it: ffmpeg would read on 30 segments for nobody)
+        if (into) into.leave(me);
         started();
         running.delete(key);
     }

@@ -88,12 +88,14 @@ function sent(hash, file, segment, seconds, waited) {
 // one after another count: a start or a seek waits on a cold torrent however good it is, and warm-ups don't come
 // through here. Replayed on the month's log (2026-11-20 to 12-20): 98dbecc5 on 11-27 and 363e31e3 on 12-05, no other
 const BUFFER_S = 30, FROZEN_S = 20, FROZEN_MS = 5 * 60e3, SEEK = 40, APART_MS = 15 * 60e3;
-function paced(hash, file, segment, seconds, t0, served) {
+function paced(hash, file, segment, seconds, t0, served, who = '') {
     const s = seen.get(hash.toLowerCase()), now = Date.now();
     if (!s || !s.title) return;
-    let p = s.pace;
+    // (each player's own: two at different places of one file looked like one that kept seeking)
+    const paces = s.paces || (s.paces = {});
+    let p = paces[who];
     if (!p || p.file !== file || segment < p.last || segment - p.last > SEEK || t0 - p.end > APART_MS)
-        p = s.pace = { file, first: segment, last: segment, end: now, buffer: 0, frozen: [], clean: 0 };
+        p = paces[who] = { file, first: segment, last: segment, end: now, buffer: 0, frozen: [], clean: 0 };
     const waited = Math.max(0, now - Math.max(t0, p.end)) / 1000;
     p.end = now;
     if (segment === p.first) { if (served) p.buffer = seconds; return; }   // the start itself, and its retries

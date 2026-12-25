@@ -156,7 +156,7 @@ for 10 s, `lb_try_duration 30s`). A deploy puts the new code into the idle insta
   current one. It stops listening, so Caddy's next request goes to the new one; its answers close their
   connections, so Caddy's kept-alive ones move too. Every request it already holds is answered.
 - **Its ffmpeg runs keep going** up to 75 segments (about 5 min) past each session's last request, into the cache
-  folder both share. Each run writes `producer.json` (pid, first and last segment it will make, the `delay`) every
+  folder both share. `producer.json` says what they make (pid, each run's current and last segment, the `delay`), written every
   second. The new process serves those segments from disk and waits for one the old run is about to write instead
   of starting its own run; only past them, or once the file is 4 s old, does it read the torrent itself. Before,
   a restart killed ffmpeg and the next process read the torrent again from the requested segment: 1.5 s on a
@@ -357,6 +357,51 @@ Measured 2026-10-20 on the home server (scripts run there against its TorrServer
 the file is there ("File exists", exit 239), so a film played again from the place an earlier run started, with its segments
 deleted for space since, never started. Found on a Mac with 11 GB free; not once in ruby's logs, where segments stay.
 `Session.run()` reads the old file's lines and removes it first. Checked on the folder that had failed: it played.
+
+## Two devices on one film
+
+Until 2026-12-25 a file had one ffmpeg run, and it went where the last request was. A second device at another place took
+it: the first one's segment was made by nobody any more, its request waited (up to 90 s), it asked again and took the run
+back, and so on. Closing the film on one device stopped the run and dropped the torrent for the other.
+
+- **A run per viewer** (`session.js` `Run`, up to `RUNS` = 6 per file), into the one folder. A request goes to a run that is
+  about to write its segment, whoever started it (`make`), so two at the same place share one, and a run that reaches video
+  another made stops and goes on past it. A seek restarts the viewer's own run, or a new one when somebody else goes by it too.
+- **Who asks** (`server.js` `viewer`): the page puts `who=` (random, one per tab: `desktop/play.js`) in the stream's address;
+  hashed, it is in every path of the master (`<file>.<lang>.<title>.v<id>/`), so an AirPlay TV counts as the page that sent it
+  there and a restart changes nothing. Without it (a page or a player from before): the address and the browser. Not the
+  sign-in cookie: video requests come without it (LG and Samsung AirPlay in the access logs).
+- **Slow torrents:** a run with `NEAR` = 15 segments ahead of its own viewer is held back while another viewer of the file waits.
+- **Closing** (`/gst/remove?hash=&who=`) stops that viewer's run, and TorrServer keeps the torrent while another was heard of
+  in the last 10 min. Heartbeats count, so a paused one does too; its run stops after 60 s without any.
+- **How far the start is** (heartbeat `Startup`, `started`) is for the viewer that asks (`who=` there too: `compat.js`, `progress.js`).
+  Before, a second device was told 100 % at once, 8.5 s before its start was written in a test, and Safari got the stream then.
+- **What each player was told** is its own: the subtitle on its page (AirPlay HDR), the subtitle segments already sent to it.
+- **Kept video:** around each viewer's place (`prune`, `place.json` `also`, `shelf.js`). A new process keeps the places of the one
+  before for 10 min: in a test, the first player to ask had the other's video deleted, and it waited 20 s.
+- `start`, `fragment` and `write` moved to `Run` with their text unchanged, so the segment code (`cutting`) stayed `25805e04` and
+  the video kept on disk is still used.
+
+**Measured** 2026-12-25 with simulated players (6x speed, 8 s before they ask again) on a stand-in torrent of 700 kB/s, for 34 s,
+one at 2 min and one at 25 min:
+
+| | ffmpeg starts | waited (first / second player) |
+|---|---|---|
+| before | 9 | 21.1 s / 0.4 s |
+| after | 2 | 0.3 s / 0 s |
+
+On ruby itself (Windows, a test copy beside the live service, film of about 45 kB/s, so 700 kB/s is a little less than the
+two need together), the same evening:
+
+| | ffmpeg starts | segments played | longest wait |
+|---|---|---|---|
+| before | 5 | 7 / 8 | 10.8 s / 11.0 s |
+| after | 2 | 30 / 24 | 0.8 s / 0.7 s |
+
+A single viewer is as before (1 start), four at four places get 4 runs, and a deploy in the middle of two watching starts no
+new run. Also played for real, on Big Buck Bunny's torrent: Chrome 159 at 1:00 and Safari (iOS 27 simulator) at 7:00 at once,
+neither waited after its start, and Safari played on after Chrome closed the film. Not tried: an AirPlay TV beside a second
+device.
 
 ## Making the rest ahead (`session.js`)
 

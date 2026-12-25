@@ -631,6 +631,10 @@ Checked 2026-12-25 in Chrome 159 with free films as stand-ins for S8E15 and E16,
 ready 21 s after the start (watched 6 s, not 60, for the test), the countdown card named "Out of Time", E16 started by itself and
 played 1.3 s later, progress under each episode's own key, back to E15; a release browsers can't play (VP8) was passed over.
 
+The stream's address also carries `who=`, a random id per tab (`play.js` `who()`, kept in `sessionStorage`), and closing a film
+(`Lampa.Torserver.drop`) sends it too: the remux keeps two devices on one film apart by it (server/remux/README.md "Two devices on
+one film").
+
 ## Picture sizes
 
 TMDB's pictures, 6 titles measured on 2026-12-25: a backdrop's original is 1.2-1.9 MB, w1280 0.15-0.33 MB; title logos are up to

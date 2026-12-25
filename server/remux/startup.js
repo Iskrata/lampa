@@ -25,11 +25,11 @@ function needed(st, length) {
 // { pct } (0-100, 100 once segment 0 is written) for one file of the torrent, null without one. The player
 // asks before its master request arrives (Lampa also asks for the torrent's other files' masters, so the file
 // must be named). cache and torrent are TorrServer's /cache and /torrents answers for the hash.
-function report(hash, index, cache, torrent) {
+function report(hash, index, cache, torrent, who) {
     if (!index) return null;
     const st = started.get(`${hash}:${index}`);
     // the first segment the player asked for (0, or where it resumes) is written
-    if (st && st.session && st.session.wrote) return { pct: 100 };
+    if (st && st.session && st.session.started(who)) return { pct: 100 };
     const files = ((torrent && torrent.file_stats) || []).slice().sort((a, b) => a.id - b.id);
     const pl = cache && cache.PiecesLength;
     let off = 0, file = null;
