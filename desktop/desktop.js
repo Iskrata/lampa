@@ -32,7 +32,8 @@
         '.card__img{border-radius:.75em}',
         '.card.focus .card__view::after,.card:hover .card__view::after{border:none!important;box-shadow:none!important;opacity:0!important}',
         '.card.focus .card__view,.card:hover .card__view{transform:translateY(-.35em) scale(1.04);box-shadow:0 1.2em 2.4em rgba(0,0,0,.7)}',
-        '.card__title{font-size:.95em;font-weight:500;color:var(--rb-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+        // block: in Lampa's -webkit-box a title on one line is cut without the "…" (Chrome and Safari)
+        '.card__title{display:block;font-size:.95em;font-weight:500;color:var(--rb-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
         '.card__age{color:var(--rb-text3)}',
         // posters carry no "TV" mark and no rating, as on Netflix (simplicity review 2026-10-20); the rating stays
         // on the title page

@@ -22,9 +22,10 @@
     ];
 
     var CSS = [
-        '.ruby-avs{margin-top:1.6em;max-height:46vh;overflow-y:auto;padding-right:.5em}',
+        // room for the chosen picture's ring, which the scrolling boxes cut off on the left; pulled back in line
+        '.ruby-avs{margin:1.6em -5px 0;max-height:46vh;overflow-y:auto;padding:0 5px}',
         '.ruby-avs__title{font-size:1.05em;color:#ccc;margin:1em 0 .5em}',
-        '.ruby-avs__row{display:flex;gap:.7em;overflow-x:auto;padding:.2em .2em .6em}',
+        '.ruby-avs__row{display:flex;gap:.7em;overflow-x:auto;padding:5px 5px .6em;margin:0 -5px}',
         '.ruby-avs__p{flex:0 0 auto;width:5.4em;cursor:pointer;text-align:center;font-size:.8em;color:#999}',
         '.ruby-avs__img{width:100%;aspect-ratio:1;border-radius:.3em;background:#333 center/cover;box-shadow:0 0 0 2px transparent;transition:box-shadow .15s,transform .15s}',
         '.ruby-avs__p:hover .ruby-avs__img{transform:scale(1.06)}',
@@ -56,7 +57,7 @@
         plain.className = 'ruby-avs__row';
         box.insertAdjacentHTML('beforeend', '<div class="ruby-avs__title">Choose a picture</div>');
         box.appendChild(plain);
-        person(null, 'Colour only', plain);
+        person(null, 'None', plain);   // "Colour only" was cut to "Colour o…"
         ROWS.forEach(function (r) {
             var h = document.createElement('div');
             h.className = 'ruby-avs__title';

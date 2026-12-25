@@ -4,10 +4,11 @@
 //   * each title in one row only: "Hope" was in four rows of Home. A row loses the titles another row on the
 //     page already had, but never goes under MIN (they move to its end then), so no row disappears or thins
 //     out (the user wanted no fewer rows).
+//   * "In cinemas now" is films that came out in the last weeks: Lampa asks TMDB for something else (cinemas())
 //   * our suggestion rows (suggest.js, providers.js) between the personal ones and Lampa's own, in a fixed order
 // Active only where desktop.js is.
 (function () {
-    var MIN = 8;
+    var MIN = 8, CINEMA_DAYS = 105;
     var NAMES = {
         title_now_watch: 'In cinemas now',
         title_trend_day: 'Trending today',
@@ -59,6 +60,20 @@
         parts.splice.apply(parts, [Math.max(0, parts.indexOf(first)), 0].concat(ours));
     }
 
+    // "In cinemas now": the category pages ask for discover/movie?with_release_type=1, which without a region is every
+    // film by popularity (2026-12-25, Movies: Home Alone of 1990, Avengers: Secret Wars of 2027), and Home for
+    // movie/now_playing, which counts re-releases (Dune: Part Two of 2024). Both get the films of the last 15 weeks.
+    function cinemas(parts, params) {
+        parts.forEach(function (p, i) {
+            if (typeof p !== 'function' || !/with_release_type=1\b|'movie\/now_playing'/.test(String(p)) || params.url && params.url !== 'movie') return;
+            var day = function (ago) { return new Date(Date.now() - ago * 864e5).toISOString().slice(0, 10); };
+            var path = 'discover/movie?sort_by=popularity.desc&primary_release_date.gte=' + day(CINEMA_DAYS) + '&primary_release_date.lte=' + day(0);
+            parts[i] = function (call) {
+                Lampa.Api.sources.tmdb.get(path, params, function (json) { json.title = Lampa.Lang.translate('title_now_watch'); call(json); }, call, { life: 60 * 24 });
+            };
+        });
+    }
+
     var t = setInterval(function () {
         if (!window.Lampa || !Lampa.Lang || !Lampa.Listener || !Lampa.ContentRows || !window.rubyDesktop || !rubyDesktop.active) return;
         clearInterval(t);
@@ -68,6 +83,7 @@
         Lampa.Lang.add(add);
         var call = Lampa.ContentRows.call;
         Lampa.ContentRows.call = function (screen, params, parts) {
+            if ((screen === 'main' || screen === 'category') && Array.isArray(parts)) cinemas(parts, params || {});
             var first = Array.isArray(parts) && parts[0], out = call.apply(this, arguments);
             if (screen === 'main' && first) place(parts, first);
             if ((screen === 'main' || screen === 'category') && Array.isArray(parts)) {

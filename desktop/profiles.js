@@ -376,6 +376,7 @@
         '.ruby-who__row .ruby-avatar{width:7.5em;flex:0 0 auto}',
         '.ruby-who__input{width:100%;box-sizing:border-box;background:#666;border:0;color:#fff;font-size:1.2em;padding:.5em .7em;outline:none}',
         '.ruby-who__input:focus{outline:2px solid #fff}',
+        '.ruby-who__input::placeholder{color:#d9d9d9;opacity:1}',   // Lampa's is nearly this box's own grey
         '.ruby-who__colors{display:flex;gap:.6em;margin-top:1em}',
         '.ruby-who__color{width:2.2em;height:2.2em;border-radius:.25em;cursor:pointer;box-shadow:0 0 0 2px transparent}',
         '.ruby-who__color.on{box-shadow:0 0 0 2px #141414,0 0 0 4px #fff}',

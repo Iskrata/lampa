@@ -554,6 +554,10 @@ E4 at 40 %, Inception at 30 % → one row of the three, newest first, "S1 E2" / 
   "Trending for the week" → "Trending this week", "Popular TV shows" → "Popular shows", "Top movies" →
   "Top-rated films", "We recommend to see" → "Recommended for you", "Continue browsing" → "Recently viewed",
   "Last year" → "Last year's best", "Catastrophe" → "Disaster".
+- **"In cinemas now" is new films only** (2026-12-25, `cinemas()`): films whose first release was in the last 15 weeks. The
+  Movies and Animation pages asked TMDB for `discover/movie?with_release_type=1`, which without a region filters
+  nothing: Home Alone (1990) and Avengers: Secret Wars (2027) were in it. Home asked for `movie/now_playing`, which
+  counts re-releases (Dune: Part Two, 2024).
 - **Each title once:** "Hope" was in four rows of Home. A page's rows load in parallel through the loaders
   Lampa hands to `ContentRows.call` (main and category pages); each is wrapped, so a row's data is filtered
   as it arrives, before any card exists: titles another row already had go, or, when fewer than 8 would be
@@ -586,6 +590,12 @@ at its end.
 
 **Posters** carry no "TV" mark and no rating any more (`desktop.js`), as on Netflix; the rating stays on the
 title page.
+A title too long for its poster ends in "…": Lampa's `-webkit-box` cut it without one in Chrome and Safari (2026-12-25).
+
+Checked 2026-12-25 in Safari on the iOS 27 simulator (iPhone 17) with real taps: the guide of a new profile, Top 10,
+Christmas films and its More page, "Because you watched" and choosing another title, a provider's page and back, the snow gone
+once the player opens and back after it. Scrolling Home there: a median of 55 frames/s with snow and 56 without (4 runs
+each, alternating, the Mac's load over 300, so only the comparison counts).
 
 Checked 2026-12-25 in the dev server, Chrome at 1440 x 900 and WebKit at 390 x 844: a new profile gets Top 10,
 Christmas films and Browse by provider; one with a history also Because you watched, whose name changes the row and whose
@@ -1540,6 +1550,8 @@ there. Checked at 375×812 in the built-in browser.
 Simplicity review 2026-10-20 (the report and the user's choices: claude.ai artifact "Ruby Simplicity Review"):
 - **Top bar:** Home, TV Shows, Movies, Animation, New & Popular, My List. No Trakt link: its menu of nine
   lists repeated My List and History, and closing it landed in Lampa's side menu.
+  The open page's link is the only one lit (Animation is Movies with a genre, and lit both until 2026-12-25), and on a
+  phone the links scroll to it: "New & Popular" is past the right edge.
 - **Profile menu,** Netflix's order: who you are (name and picture), the other profiles, Manage Profiles,
   Settings, Switch profile. History went (Home's Continue watching takes its place); Connect Trakt moved into
   Settings.

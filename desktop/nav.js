@@ -12,13 +12,15 @@
     // label -> how to open it, and which activity counts as "on this page"
     var LINKS = [
         { label: 'Home',          action: 'main',     is: function (a) { return a.component === 'main'; } },
-        { label: 'TV Shows',      action: 'tv',       is: function (a) { return a.url === 'tv' && a.component !== 'main'; } },
-        { label: 'Movies',        action: 'movie',    is: function (a) { return a.url === 'movie' && a.component !== 'main'; } },
-        { label: 'Animation',     action: 'cartoon',  is: function (a) { return a.url === 'cartoon' || (a.genres + '') === '16'; } },
+        { label: 'TV Shows',      action: 'tv',       is: function (a) { return a.url === 'tv' && a.component !== 'main' && !animation(a); } },
+        { label: 'Movies',        action: 'movie',    is: function (a) { return a.url === 'movie' && a.component !== 'main' && !animation(a); } },
+        { label: 'Animation',     action: 'cartoon',  is: animation },
         { label: 'New & Popular', open: NEW_POPULAR,  is: function (a) { return a.url === NEW_POPULAR.url; } },
         // only the Bookmarks list (what the + buttons add to), not Lampa's all-favourites overview
         { label: 'My List',       open: MY_LIST,      is: function (a) { return a.component === 'favorite' || a.component === 'bookmarks'; } }
     ];
+    // its page is Movies (or TV Shows) with the genre
+    function animation(a) { return a.url === 'cartoon' || (a.genres + '') === '16'; }
     // No Trakt link (simplicity review 2026-10-20): its menu of nine lists repeated My List and History, friends
     // don't use Trakt, and closing that menu landed in Lampa's side menu. Trakt keeps working underneath.
 
@@ -89,6 +91,12 @@
     }
     function action(cls) { var el = document.querySelector('.head__actions .' + cls); if (el && window.$) $(el).trigger('hover:enter'); }
 
+    // phones: the links scroll sideways, and "New & Popular" is past the right edge
+    function reveal(el) {
+        var box = el.parentNode, b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+        if (box.scrollWidth > box.clientWidth) box.scrollLeft += r.left + r.width / 2 - (b.left + b.width / 2);
+    }
+
     function markActive() {
         if (!nav) return;
         var a = (Lampa.Activity.active && Lampa.Activity.active()) || {};
@@ -96,6 +104,7 @@
             var on = false;
             try { on = LINKS[i].is(a); } catch (e) {}
             el.classList.toggle('active', on);
+            if (on) reveal(el);
         });
         document.body.classList.toggle('ruby-at-home', a.component === 'main');
     }
