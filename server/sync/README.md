@@ -49,7 +49,7 @@ browser and IP of the last change.
 
 ## Journal
 
-`journal/<date>.jsonl` gets one line per write, kept 30 days. Each line has the time, IP, device, reason,
+`journal/<date>.jsonl` gets one line per write, never deleted (about 10 MB a month with 10 people, 2026-12). Each line has the time, IP, device, reason,
 browser, version, the keys changed, and the changes themselves. Old-code writes that were refused are
 logged there too. This is where to look when a profile looks wrong. Every change can be read back, in
 order, with who made it.

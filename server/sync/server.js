@@ -15,7 +15,7 @@ const http = require('http'), fs = require('fs'), path = require('path');
 const { apply } = require('./ops');
 
 const SIMPLE = /^(presence|events)-[\w-]+\.json$|^\.probe$/, PROFILE = /^profile-([\w-]+)\.json$/, NAME = /^[\w.-]+$/;
-const MAX_BODY = 4 << 20, JOURNAL_DAYS = 30, FRESH_MS = 3 * 60000;
+const MAX_BODY = 4 << 20, FRESH_MS = 3 * 60000;
 
 function handler(opts) {
     const data = opts.data, journal = opts.journal, trash = opts.trash;
@@ -33,18 +33,10 @@ function handler(opts) {
         }
     }
     function list() { const l = read('profiles.json'); return l && Array.isArray(l.list) ? l.list : []; }
+    // kept for good (the user, 2026-12-25): about 10 MB a month
     function log(entry) {
         const day = new Date().toISOString().slice(0, 10);
         fs.appendFileSync(path.join(journal, day + '.jsonl'), JSON.stringify(Object.assign({ t: new Date().toISOString() }, entry)) + '\n');
-    }
-    // journals older than JOURNAL_DAYS go, once a day is enough
-    let pruned = '';
-    function prune() {
-        const today = new Date().toISOString().slice(0, 10);
-        if (pruned === today) return;
-        pruned = today;
-        const cut = new Date(Date.now() - JOURNAL_DAYS * 864e5).toISOString().slice(0, 10);
-        for (const f of fs.readdirSync(journal)) if (f.slice(0, 10) < cut) fs.rmSync(path.join(journal, f), { force: true });
     }
 
     function send(res, code, body, type) {
@@ -135,7 +127,6 @@ function handler(opts) {
             if (req.method === 'POST') {
                 const msg = JSON.parse(await body(req) || '{}'), by = msg.by || {};
                 const who = { device: String(by.device || '?'), why: String(by.why || ''), ua: String(by.ua || req.headers['user-agent'] || ''), ip: ip };
-                prune();
                 const m = PROFILE.exec(n);
                 const [code, out] = m ? postProfile(n, m[1], msg, who) : n === 'profiles.json' ? postList(msg, who) : [405, { error: 'no' }];
                 return send(res, code, out);

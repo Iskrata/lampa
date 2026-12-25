@@ -18,7 +18,7 @@ const FAILS = 5, FAIL_WINDOW = 15 * MIN;       // this many wrong passwords from
 const BANS = [60 * MIN, DAY, 7 * DAY];         // 1st, 2nd, 3rd+ ban
 const BAN_MEMORY = 30 * DAY;                   // a ban this long ago no longer makes the next one longer
 const GLOBAL_FAILS = 100, GLOBAL_WINDOW = 60 * MIN, GLOBAL_CLOSE = 60 * MIN;   // many addresses at once: login closes
-const FAIL_DELAY = 1000, JOURNAL_DAYS = 90, FLUSH = 5 * MIN, MAX_BODY = 4096;
+const FAIL_DELAY = 1000, FLUSH = 5 * MIN, MAX_BODY = 4096;
 
 const sha = s => crypto.createHash('sha256').update(s).digest();
 const hex = s => sha(s).toString('hex');
@@ -89,17 +89,10 @@ function handler(opts) {
     const globalFails = [];
     let closedUntil = 0;
 
+    // kept for good (the user, 2026-12-25)
     function log(entry) {
         const day = new Date(now()).toISOString().slice(0, 10);
         fs.appendFileSync(path.join(journal, day + '.jsonl'), JSON.stringify(Object.assign({ t: new Date(now()).toISOString() }, entry)) + '\n');
-    }
-    let pruned = '';
-    function prune() {
-        const today = new Date(now()).toISOString().slice(0, 10);
-        if (pruned === today) return;
-        pruned = today;
-        const cut = new Date(now() - JOURNAL_DAYS * DAY).toISOString().slice(0, 10);
-        for (const f of fs.readdirSync(journal)) if (f.slice(0, 10) < cut) fs.rmSync(path.join(journal, f), { force: true });
     }
     function alert(text) {
         const tg = opts.telegram && opts.telegram();
@@ -266,7 +259,6 @@ function handler(opts) {
     const h = async function (req, res) {
         const u = new URL(req.url, 'http://x'), w = who(req);
         try {
-            prune();
             if (u.pathname === '/auth/check') return check(req, res, w);
             if (u.pathname === '/login' && (req.method === 'GET' || req.method === 'HEAD')) return loginPage(req, res, w, u.searchParams);
             if (u.pathname === '/auth/login' && req.method === 'POST') return await login(req, res, w);

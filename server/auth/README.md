@@ -47,7 +47,7 @@ secret stream path for external players (`/t/<token>/`) don't use it.
   allows only its own style (`default-src 'none'`, a nonce), and `frame-ancestors 'none'` keeps it out of
   frames. It is never cached.
 - **Journal:** every sign-in, wrong password, ban and closing goes to `journal/<day>.jsonl` (address,
-  country, browser), kept 90 days.
+  country, browser), never deleted.
 - **Telegram** (optional, `AUTH_TELEGRAM`: a JSON file with `token` and `chat_id`): a message for every
   ban, every closing and every sign-in. Each device that moves over from basic auth sends one as well.
 
