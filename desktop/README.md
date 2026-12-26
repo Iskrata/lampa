@@ -49,7 +49,7 @@ see "Touch devices and phones".
 | `airhdr.js` | `rubyAirHdr`: an HDR film AirPlayed from a screen without HDR changes to a stream with subtitle tracks while it is on the TV (a setting, off by default) |
 | `compat.js` | `rubyCompat`: plays on this device or says why: releases it can't decode left out, HDR it can't show as the video playlist, a tap readies the player's `<video>` (Safari), a stuck start ends in an error |
 | `presence.js` | who's watching now, in the top bar (the shared `./sync/` folder) |
-| `welcome.js` | a new profile's first page: a short guide in the host's words (`window.lampa_welcome`) |
+| `welcome.js` | a new profile's first page: a short guide in steps, in the host's words (`window.lampa_welcome`) |
 | `snow.js` | snow over the menus, 1 December to 6 January, never over a film |
 
 Torrents play in the browser through `server/remux` (its README): any file becomes HLS on the server, so an
@@ -182,18 +182,21 @@ that day, 20 tiles: 1,115 px of content in 390×664, 840 in 1440×780, 1,103 in 
 
 ### Welcome guide
 
-`welcome.js` (2026-12-25): a new profile's first page opens on a card with a few lines about what this is. Why: the
+`welcome.js` (2026-12-25): a new profile's first page opens on a card about what this is, in steps
+(three on Ruby; one card with all the lines until 2026-12-26, the user's call). Why: the
 server's log of one new viewer's two visits. They closed Vanilla Sky 4 s after Play, 17 s before it was ready.
-- **The words are the host's:** `window.lampa_welcome = { since, title, lines: [{ icon, title, text }], button }` in its
-  init script, like `lampa_brand`. `{name}` in the title is the profile's name. Without it nothing shows.
-- **Who gets it:** profiles made after `since` (the time is in the profile's id), until the button, Enter or Esc is
-  pressed. `ruby_welcomed` belongs to the profile, so another device doesn't show it again, and a reload before
+- **The words are the host's:** `window.lampa_welcome = { since, steps: [{ icon, title, text, button }] }` in its init
+  script, like `lampa_brand`. `{name}` is the profile's name. Without it nothing shows.
+- **Between steps:** the button, Enter or → goes on, the arrow at the top or ← goes back, a swipe does both. Only the last
+  step's button closes it (Esc closes it anywhere). The card is as tall as its longest step, so the button stays put.
+- **Who gets it:** profiles made after `since` (the time is in the profile's id), until it is closed. `ruby_welcomed` belongs to the profile, so another device doesn't show it again, and a reload before
   it was closed does. Not on TVs, whose picker doesn't open either.
 - **Keys stop at the guide,** the closing key's release included: Lampa acts on `keyup`, and Enter opened the title
   behind it in the first version.
 
 Checked 2026-12-25 in the dev server, WebKit at 390×844 and Chrome at 1440×900: add a profile, pick it, guide, reload
 (still there), close it, reload (gone), and a second browser on the same profile (none).
+The steps, 2026-12-26: Chrome at 390×780 and 320×568 (taps, swipes, a 20-letter name) and 1440×900 (keys).
 
 ## My List
 
