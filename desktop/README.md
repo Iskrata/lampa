@@ -196,7 +196,8 @@ server's log of one new viewer's two visits. They closed Vanilla Sky 4 s after P
 
 Checked 2026-12-25 in the dev server, WebKit at 390×844 and Chrome at 1440×900: add a profile, pick it, guide, reload
 (still there), close it, reload (gone), and a second browser on the same profile (none).
-The steps, 2026-12-26: Chrome at 390×780 and 320×568 (taps, swipes, a 20-letter name) and 1440×900 (keys).
+The steps, 2026-12-26: Chrome at 390×780 and 320×568 (taps, swipes, a 20-letter name) and 1440×900 (keys),
+and Safari on the iOS 27 simulator (iPhone 17) with real taps and a swipe.
 
 ## My List
 
