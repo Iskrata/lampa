@@ -6,10 +6,14 @@
 //   GET  /login          the page; already signed in → back to ?next
 //   POST /auth/login     password=…&next=…  → a session cookie and 303 to next, or back to /login with the reason
 //   GET  /auth/upgrade   a browser that still holds the old basic-auth password: a session for it, then 303 to next
+// A TV signs in with a phone (tv.js, README.md): /login shows it a QR code,
+//   GET  /auth/tv        where the TV's page waits (held up to 50 s): signed in once the phone says yes
+//   GET  /tv?c=…         the code's link, on the phone: asks. Needs the phone's own session
+//   POST /auth/tv/ok     c=…  → the phone's yes
 // Run: AUTH_PORT=8088 AUTH_DATA=<dir> AUTH_CREDENTIALS=<credentials.txt> [AUTH_TELEGRAM=<json>] [AUTH_BRAND=Ruby] node server.js
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), net = require('net');
-const { page } = require('./page');
+const { page, tvPage, confirmPage, notePage } = require('./page'), tv = require('./tv');
 
 const DAY = 864e5, MIN = 6e4;
 const IDLE = 90 * DAY;                         // a session unused this long ends (each use renews it)
@@ -18,6 +22,7 @@ const FAILS = 5, FAIL_WINDOW = 15 * MIN;       // this many wrong passwords from
 const BANS = [60 * MIN, DAY, 7 * DAY];         // 1st, 2nd, 3rd+ ban
 const BAN_MEMORY = 30 * DAY;                   // a ban this long ago no longer makes the next one longer
 const GLOBAL_FAILS = 100, GLOBAL_WINDOW = 60 * MIN, GLOBAL_CLOSE = 60 * MIN;   // many addresses at once: login closes
+const TV_HOLD = 50 * 1000;                     // Cloudflare gives up on an answer after 100 s
 const FAIL_DELAY = 1000, FLUSH = 5 * MIN, MAX_BODY = 4096;
 
 const sha = s => crypto.createHash('sha256').update(s).digest();
@@ -54,7 +59,8 @@ function handler(opts) {
     fs.mkdirSync(journal, { recursive: true });
     const brand = opts.brand || 'Lampa', secure = opts.secure !== false;
     // __Host-: only ever set by this host over https, for the whole site (no Domain, Path=/)
-    const COOKIE = secure ? '__Host-ruby_session' : 'ruby_session';
+    const COOKIE = secure ? '__Host-ruby_session' : 'ruby_session', TV_COOKIE = secure ? '__Host-ruby_tv' : 'ruby_tv';
+    const pairs = tv.pairings(now);
     const file = n => path.join(data, n);
     const load = (n, d) => { try { return JSON.parse(fs.readFileSync(file(n), 'utf8')); } catch (e) { return d; } };
     function save(n, obj) {
@@ -153,13 +159,16 @@ function handler(opts) {
         if (t - s.seen > MIN) { s.seen = t; dirty = true; }
         return s;
     }
-    function startSession(res, w, how) {
+    const cookie = (name, value, age) => name + '=' + value + '; Path=/; Max-Age=' + age / 1000 + '; HttpOnly; SameSite=Lax' + (secure ? '; Secure' : '');
+    const HOW = { basic: 'existing device moved to the new sign-in: ', tv: 'TV signed in with a phone: ' };
+    // by: the phone that said yes to a TV
+    function startSession(res, w, how, by) {
         const tok = crypto.randomBytes(32).toString('base64url'), t = now();
         sessions[hex(tok)] = { at: t, seen: t, ip: w.ip, country: w.country, ua: w.ua, pw: password().mark, how: how };
         dirty = true; flush();
-        log({ ev: 'login', how: how, ip: w.ip, country: w.country, ua: w.ua });
-        alert((how === 'basic' ? 'existing device moved to the new sign-in: ' : 'new sign-in: ') + where(w) + '\n' + w.ua);
-        res.setHeader('Set-Cookie', COOKIE + '=' + tok + '; Path=/; Max-Age=' + COOKIE_AGE / 1000 + '; HttpOnly; SameSite=Lax' + (secure ? '; Secure' : ''));
+        log(Object.assign({ ev: 'login', how: how, ip: w.ip, country: w.country, ua: w.ua }, by && { by: { ip: by.ip, country: by.country, ua: by.ua } }));
+        alert((HOW[how] || 'new sign-in: ') + where(w) + '\n' + w.ua + (by ? '\nThe phone: ' + where(by) + '\n' + by.ua : ''));
+        res.setHeader('Set-Cookie', [cookie(COOKIE, tok, COOKIE_AGE)].concat(by ? cookie(TV_COOKIE, '', 0) : []));
     }
 
     // a browser that signed in through the old basic-auth prompt sends that password with every request.
@@ -190,9 +199,9 @@ function handler(opts) {
     }
     const go = (res, code, to) => send(res, code, '', { Location: to });
     const loginUrl = (next, e) => '/login?' + (e ? 'e=' + e + '&' : '') + 'next=' + encodeURIComponent(next);
-    function showPage(res, o) {
+    function showPage(res, o, draw) {
         const nonce = crypto.randomBytes(16).toString('base64');
-        send(res, 200, page(Object.assign({ brand: brand, nonce: nonce }, o)), {
+        send(res, 200, (draw || page)(Object.assign({ brand: brand, nonce: nonce }, o)), {
             'Content-Type': 'text/html; charset=utf-8',
             'Content-Security-Policy': "default-src 'none'; style-src 'nonce-" + nonce + "'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
             'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Robots-Tag': 'noindex'
@@ -234,9 +243,64 @@ function handler(opts) {
         const next = safeNext(q.get('next'));
         if (session(req)) return go(res, 302, next);
         const until = banned(w), e = q.get('e');
-        if (until) return showPage(res, { next: next, closed: true, msg: 'Too many wrong passwords from this network. Try again in ' + span(until - now()) + '.' });
-        if (closedUntil > now()) return showPage(res, { next: next, closed: true, msg: 'Sign-in is paused for ' + span(closedUntil - now()) + '. Devices already signed in keep working.' });
-        showPage(res, { next: next, msg: e === 'wrong' ? 'Wrong password.' : '' });
+        // the code also while sign-in is closed or this address banned: nothing to guess in it, and typing a long
+        // password with a remote is how a home gets banned
+        if (tv.available && (q.has('qr') || tv.isTv(w.ua) && !q.has('pw') && !e)) return tvLogin(req, res, w, next, e === 'old');
+        const o = { next: next, qrUrl: tv.available && !tv.isPhone(w.ua) ? tvUrl(next) : '' };
+        if (until) return showPage(res, Object.assign(o, { closed: true, msg: 'Too many wrong passwords from this network. Try again in ' + span(until - now()) + '.' }));
+        if (closedUntil > now()) return showPage(res, Object.assign(o, { closed: true, msg: 'Sign-in is paused for ' + span(closedUntil - now()) + '. Devices already signed in keep working.' }));
+        showPage(res, Object.assign(o, { msg: e === 'wrong' ? 'Wrong password.' : e === 'cookie' ? 'This browser keeps no cookies, and signing in needs one.' : '' }));
+    }
+
+    // ---- a TV signs in with a phone (tv.js)
+    const tvUrl = (next, e) => '/login?qr=1&' + (e ? 'e=' + e + '&' : '') + 'next=' + encodeURIComponent(next);
+    function tvLogin(req, res, w, next, old) {
+        const urls = { passwordUrl: '/login?pw=1&next=' + encodeURIComponent(next), newUrl: tvUrl(next) };
+        const host = String(req.headers.host || '');
+        if (old || req.method === 'HEAD' || !/^[\w.:-]+$/.test(host)) return showPage(res, urls, tvPage);
+        // a page load again (every wait ends in one) keeps the code on the screen
+        let p = pairs.mine(cookies(req)[TV_COOKIE]);
+        if (!pairs.fresh(p)) {
+            const made = pairs.create(w);
+            p = made.p;
+            res.setHeader('Set-Cookie', cookie(TV_COOKIE, made.cookie, tv.LIFE));
+        }
+        showPage(res, Object.assign(urls, { qr: tv.qr((secure ? 'https://' : 'http://') + host + '/tv?c=' + p.code), number: p.number,
+            refresh: '/auth/tv?next=' + encodeURIComponent(next) }), tvPage);
+    }
+    // the TV's page goes here by itself and the answer waits for the phone. No script: a TV's old browser follows this too
+    async function tvWait(req, res, w, q) {
+        const next = safeNext(q.get('next')), sent = cookies(req)[TV_COOKIE], p = pairs.mine(sent);
+        if (session(req)) return go(res, 303, next);
+        if (!p) return go(res, 303, sent ? tvUrl(next) : '/login?pw=1&e=cookie&next=' + encodeURIComponent(next));
+        if (pairs.live(p)) await pairs.wait(p, opts.hold !== undefined ? opts.hold : TV_HOLD, end => res.on('close', end));
+        if (res.destroyed) return;   // the TV left: the phone's yes waits for its next page load
+        if (!pairs.live(p)) return go(res, 303, tvUrl(next, 'old'));
+        // a password changed after the yes signs everyone out, this TV too
+        if (!p.ok || pairs.find(p.code) !== p) return go(res, 303, tvUrl(next));
+        pairs.drop(p);
+        if (p.ok.mark !== password().mark) return go(res, 303, tvUrl(next));
+        startSession(res, w, 'tv', p.ok.w);
+        go(res, 303, next);
+    }
+    const GONE = { title: 'This code no longer works', text: 'Codes last ten minutes and work once. Show a new one on the TV and scan it again.' };
+    function tvAsk(req, res, w, q) {
+        if (q.has('done')) return showPage(res, { title: 'Done', text: brand + ' is opening on the TV.' }, notePage);
+        if (!session(req)) return go(res, 302, loginUrl('/tv?c=' + encodeURIComponent(q.get('c') || '')));
+        const p = pairs.find(q.get('c'));
+        if (!p || p.ok) return showPage(res, GONE, notePage);
+        const near = p.w.key === w.key;
+        showPage(res, { code: p.code, number: p.number, device: tv.nameOf(p.w.ua) +
+            (near ? ', on the same network as this device.' : (p.w.country ? ' in ' + p.w.country : '') + ', on another network than this device.') }, confirmPage);
+    }
+    async function tvOk(req, res, w) {
+        const f = new URLSearchParams(await body(req));
+        if (!sameOrigin(req)) return send(res, 403, { error: 'cross-site' });
+        if (!session(req)) return go(res, 303, loginUrl('/tv?c=' + encodeURIComponent(f.get('c') || '')));
+        const p = pairs.find(f.get('c'));
+        if (!p || p.ok) return showPage(res, GONE, notePage);
+        pairs.approve(p, password().mark, w);
+        go(res, 303, '/tv?done=1');
     }
 
     function check(req, res, w) {
@@ -263,6 +327,9 @@ function handler(opts) {
             if (u.pathname === '/login' && (req.method === 'GET' || req.method === 'HEAD')) return loginPage(req, res, w, u.searchParams);
             if (u.pathname === '/auth/login' && req.method === 'POST') return await login(req, res, w);
             if (u.pathname === '/auth/upgrade' && req.method === 'GET') return upgrade(req, res, w, u.searchParams);
+            if (u.pathname === '/auth/tv' && req.method === 'GET') return await tvWait(req, res, w, u.searchParams);
+            if (u.pathname === '/tv' && (req.method === 'GET' || req.method === 'HEAD')) return tvAsk(req, res, w, u.searchParams);
+            if (u.pathname === '/auth/tv/ok' && req.method === 'POST') return await tvOk(req, res, w);
             send(res, 404, { error: 'no' });
         } catch (e) {
             console.error(new Date().toISOString(), req.method, u.pathname, e.message);
@@ -290,6 +357,7 @@ if (require.main === module) {
     const port = +(process.env.AUTH_PORT || 8088), creds = process.env.AUTH_CREDENTIALS, tg = process.env.AUTH_TELEGRAM;
     if (!creds) throw new Error('AUTH_CREDENTIALS: the credentials file');
     readCredentials(creds);   // fail at start, not at the first login
+    if (!tv.available) console.error(new Date().toISOString(), 'no qrcode.js: TVs get the password page');
     const h = handler({
         data: process.env.AUTH_DATA || path.join(process.cwd(), 'data'),
         credentials: () => readCredentials(creds),

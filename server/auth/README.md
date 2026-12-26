@@ -13,7 +13,36 @@ secret stream path for external players (`/t/<token>/`) don't use it.
 | anything else without one (XHR, a segment, a stream) | 401, without `WWW-Authenticate` (that header would bring back the browser's prompt) |
 | still has the **old basic-auth password** (a browser that signed in before this service) | requests pass. The next page load goes through `/auth/upgrade`, which gives the browser a session and sends it straight back. People already signed in never see the login page |
 
-`/login`, `/auth/login` and `/auth/upgrade` are the only paths Caddy lets through without a session.
+`/login`, `/auth/login`, `/auth/upgrade`, `/tv`, `/auth/tv` and `/auth/tv/ok` are the only paths Caddy lets through
+without a session. The last three belong to a TV's sign-in, and the service itself asks for the phone's session there.
+
+## Signing in a TV with a phone (`tv.js`, 2026-12-26)
+
+A long password is slow to type with a remote. On a TV, `/login` shows a QR code instead of the password field:
+
+1. The TV's page shows the code and a 4-digit number, and waits.
+2. A phone that is signed in opens the code's link, `/tv?c=<code>`: which TV, whether it is on the same network, and the
+   number. A phone that isn't signed in gets the password page first, then comes back to the question.
+3. "Sign in the TV" on the phone, and the TV opens the app. It has a session of its own, like any other device.
+
+- **Two values, neither enough alone.** The QR code carries a random 128-bit code. It only opens the question. The TV
+  keeps a 256-bit secret in an HttpOnly cookie (`__Host-ruby_tv`); only that cookie collects the session, once. A photo
+  of the screen signs nobody in.
+- **The yes is a POST** from this site, by a browser with a session. Opening the link does nothing by itself.
+- **What is left to people:** someone could send a signed-in person the link of their own screen's code. The question says
+  so ("Only if the TV in front of you shows this number"), names the device and says when it is on another network.
+- **A code lasts 10 minutes and works once.** Then the TV stops asking and has a button for a new one. Pairings live in
+  memory (300 at most, 10 per address, the oldest goes first): after a restart the TV shows a new code by itself. A
+  password changed between the yes and the TV's next request cancels it.
+- **Bans don't stop it.** A banned address, or a closed sign-in, still gets the code: there is nothing to guess in it, and
+  typing the password wrong with a remote is an easy way to get a home banned. The password stays refused there.
+- **No script here either.** The page goes to `/auth/tv` by itself (`<meta http-equiv="refresh">`), and that answer is held
+  until the phone's yes or for 50 s, then the code comes back. A TV's browser may show its loading bar meanwhile.
+- **Which browsers:** TVs, sticks and consoles by their user agent (`TV` in `tv.js`). Computers get a link to the code
+  under the password form, for a TV whose browser says it is one. Phones don't.
+- **The generator** is Lampa's own `vender/qrcode/qrcode.js`. When only this folder is installed, put a copy of that file
+  in it (Ruby's setup script does); without one, TVs get the password page.
+- **Journal and Telegram:** `"how":"tv"`, with the phone that said yes in `by`.
 
 ## Security
 
@@ -63,7 +92,7 @@ AUTH_PORT=8088 AUTH_DATA=<dir> AUTH_CREDENTIALS=<credentials.txt> AUTH_BRAND=Rub
 Caddy, on the listener the tunnel reaches:
 
 ```
-@login path /login /auth/login /auth/upgrade
+@login path /login /auth/login /auth/upgrade /tv /auth/tv /auth/tv/ok
 handle @login {
 	reverse_proxy 127.0.0.1:8088
 }
@@ -92,3 +121,11 @@ handle {
   the app without the login page (journal: `"how":"basic"`).
 - **Cost:** `/auth/check` with a session took 0.16 ms (median) and 1.0 ms (p99) over 500 requests.
 - **Not tested in Safari:** safaridriver needs Safari's "Allow remote automation", which was off.
+
+The TV's sign-in (2026-12-26, Mac): 51 checks over HTTP against the real handler, with a clock of its own: the normal way,
+and no session, another site's POST, a GET, a wrong or missing secret, a second use, an expired code, a password
+change, a banned address, and 2000 addresses asking for codes (7 ms a page). In Chrome with an LG TV's user agent
+(1920×1080 and 960×540) and a phone's: `zbarimg` read the code off a screenshot, and the TV was in the app 0.2 s after the
+tap. The same checks passed six times on the host too (Node 24.21, 1.7 ms a page).
+One run on a Mac at load 200 ended in a connection reset on the test's side; it didn't come back in nine full runs, and the
+cause is unknown. **Not tested:** a real TV's browser, and a real phone's camera.
