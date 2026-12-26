@@ -45,6 +45,24 @@
         // its "Soon" / "29 Dec" label (when a film can be watched at home) hangs out on the left, where the same
         // overflow cut off its first letter: it starts at the poster's edge
         '.card__view .trakt-digital-release{left:0;border-radius:0 .3em .3em 0}',
+        // Lampa's notification is a bright green bar across the bottom, over a phone's bottom bar: a small dark one in the
+        // middle, above that bar; in the player at the top, clear of its controls. No clicks: hidden it stays in place
+        '.noty{left:50%;right:auto;bottom:2.5em;width:max-content;max-width:min(36em,88vw);box-sizing:border-box;border-radius:.8em;background:rgba(44,44,48,.97);color:#fff;' +
+            'box-shadow:0 .6em 2.4em rgba(0,0,0,.55);transform:translate(-50%,1em);pointer-events:none}',
+        '.noty--visible{transform:translate(-50%,0)}',
+        '.noty__body{padding:1em 1.6em}',
+        'body.true--mobile:not(.orientation--landscape) .noty{bottom:9em}',
+        'body.player--viewing .noty{bottom:auto!important;top:5em}',
+        // a text box over the page (a PIN): plain and dark on every screen (phones showed the page through the words),
+        // without the microphone
+        '.settings-input--free{background:#141414!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;z-index:60}',
+        '.settings-input--free .settings-input__content{background:transparent!important;width:min(30em,100%);box-sizing:border-box}',
+        '.settings-input--free .settings-input__title{font-size:1.7em;font-weight:600}',
+        '.settings-input--free .simple-keyboard-input{background:rgba(255,255,255,.1)!important;border:1px solid rgba(255,255,255,.25)!important;border-radius:.4em!important;padding:.6em .8em!important;-webkit-text-security:disc}',
+        '.settings-input--free .simple-keyboard-mic{display:none!important}.settings-input--free .simple-keyboard-buttons{margin-left:0;padding-left:0}',
+        // only some of Lampa's rows have an icon by their name ("Popular": a flame on a white disc), in another size
+        '.items-line__title .full-person--svg{padding:0;background:none}.items-line__title .full-person--svg .full-person__photo{display:none}',
+        '.items-line__title .full-person--svg .full-person__body{padding:0;margin:0}.items-line__title .full-person--svg .full-person__name{font-size:1em;font-weight:inherit}',
         // title page buttons and chips: Apple pill buttons
         '.full-start__button,.full-start-new__buttons .button{border-radius:2em!important;background:var(--rb-fill)!important}',
         '.full-start__button.focus,.full-start__button:hover{background:#fff!important;color:#000!important}',
@@ -317,14 +335,27 @@
         'body.ruby-playin .selectbox__layer{display:block!important;background:rgba(0,0,0,.55)}',
         'body.ruby-playin .selectbox__content{left:50%!important;top:50%!important;right:auto!important;bottom:auto!important;width:min(30em,88vw)!important;',
         '  height:auto!important;max-height:80vh;border-radius:1em;box-shadow:0 2em 5em rgba(0,0,0,.6);transform:translate(-50%,-46%)!important;opacity:0;',
-        '  transition:opacity .2s,transform .2s!important;padding-bottom:.8em}',
+        '  transition:opacity .2s,transform .2s!important;padding-bottom:0}',
         'body.ruby-playin.selectbox--open .selectbox__content{transform:translate(-50%,-50%)!important;opacity:1}',
+        // nearly solid: over a poster the page's words read through the list
+        'body.ruby-playin .selectbox .selectbox__content{background:rgba(28,28,31,.97)!important}',
+        // on phones Lampa slides its panel up with an animation that keeps its last frame (app.css, 480 px). Safari lets
+        // that win over !important (Chrome doesn't): on iPhones the popup's middle was in the lower right corner, half
+        // of it off the screen (found 2026-12-26)
+        'body.ruby-playin .selectbox .selectbox__content{animation:none!important;-webkit-animation:none!important}',
         // Lampa gives the panel and its list a full-screen height inline (layer--height / layer--wheight)
         // ...and the list shrinks to what fits under the 80vh cap (a flex item doesn't go below its content's
         // height by default: Settings' list ran out of the panel in short windows), Lampa's scroller takes the rest
         'body.ruby-playin .selectbox__body{max-height:none!important;height:auto!important;min-height:0;overflow:hidden}',
-        'body.ruby-playin .selectbox__content.layer--height{height:auto!important}'
+        'body.ruby-playin .selectbox__content.layer--height{height:auto!important}',
+        // Lampa fades the first and last 8 % of a list: in a short popup that is the last row itself ("Advanced
+        // settings" was never readable). The fade stays inside the list's own padding
+        'body.ruby-playin .selectbox__body .scroll--mask{-webkit-mask-image:linear-gradient(180deg,transparent,#000 1em,#000 calc(100% - 1em),transparent)!important;mask-image:linear-gradient(180deg,transparent,#000 1em,#000 calc(100% - 1em),transparent)!important}',
+        'body.ruby-playin .scroll--mask .scroll__content{padding:1em 0}',
+        'body.ruby-playin .selectbox__title{font-weight:600;font-size:1.9em}',
+        'body.ruby-playin .selectbox-item{padding:1.25em 2em}'
     ].join('\n');
+    var centredWatch = null, centredEnd = 0;
 
     function start() {
         // shared by hero.js / glass.js / more.js
@@ -434,11 +465,18 @@
                 }
                 var body = document.body;
                 body.classList.add('ruby-playin');
-                var seen = false, watch = new MutationObserver(function () {
-                    if (body.classList.contains('selectbox--open')) seen = true;
-                    else if (seen) { watch.disconnect(); setTimeout(function () { body.classList.remove('ruby-playin'); }, 250); }
+                // a popup opened while the last one still fades out keeps the look (its end took it off the new one)
+                clearTimeout(centredEnd);
+                if (centredWatch) return;
+                var seen = false;
+                centredWatch = new MutationObserver(function () {
+                    if (body.classList.contains('selectbox--open')) return (seen = true);
+                    if (!seen) return;
+                    centredWatch.disconnect();
+                    centredWatch = null;
+                    centredEnd = setTimeout(function () { body.classList.remove('ruby-playin'); }, 250);
                 });
-                watch.observe(body, { attributes: true, attributeFilter: ['class'] });
+                centredWatch.observe(body, { attributes: true, attributeFilter: ['class'] });
             },
             openFull: function (item) {
                 Lampa.Activity.push({ url: '', component: 'full', id: item.id, method: rubyDesktop.kind(item), card: rubyDesktop.card(item), source: 'tmdb' });

@@ -5,6 +5,7 @@
 // The box takes typing at once (nav.js). Active only where desktop.js is.
 (function () {
     var CSS = [
+        'body.ruby-desk .search__results .items-line:first-child{margin-top:1.2em}',   // it touched the box
         'body.ruby-desk .search__sources,body.ruby-desk .search__history{display:none!important}',
         '.ruby-trend{padding:1em 1.5em}',
         '.ruby-trend__title{font-size:1.25em;font-weight:600;margin-bottom:.8em}',
@@ -12,7 +13,7 @@
         '.ruby-trend__item{cursor:pointer;min-width:0}',
         '.ruby-trend__img{aspect-ratio:2/3;border-radius:.6em;background:#1c1c1e center/cover no-repeat;transition:transform .2s}',
         '.ruby-trend__item:hover .ruby-trend__img{transform:scale(1.04)}',
-        '.ruby-trend__name{margin-top:.4em;font-size:.95em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+        '.ruby-trend__name{margin-top:.4em;font-size:.95em;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
         '.search__input.filled~.ruby-trend,.search__body:has(.search__input.filled) .ruby-trend{display:none}',
         // with the box empty, the last search's results stayed under it
         'body.ruby-desk .search__body:not(:has(.search__input.filled)) .search__results{display:none}'

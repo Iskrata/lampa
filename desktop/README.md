@@ -1587,9 +1587,12 @@ The loading card asks for the percentage every 2 s (`progress.js` `POLL_MS`; eve
 ## Settings and the top bar
 
 **Phones** (simplicity review 2026-10-20, `nav.js` `phoneBar`): Lampa's bottom bar (Back, Home, Search,
-Settings) is Netflix's: Home, Search, My List and your picture, which opens the profile menu. Back is the arrow
-at the top of every page but Home, Settings is in the profile menu, and search and My List leave the top bar
-there. Checked at 375×812 in the built-in browser.
+Settings) is Netflix's: Home, Search, My List and your picture, which opens the profile menu right above it. Back is
+the arrow at the top of every page but Home, Settings is in the profile menu, and search and My List leave the top bar
+there. Checked at 375×812 in the built-in browser. **The arrow was missing until 2026-12-26:** Lampa makes it only with a
+mouse (`Platform.mouse()`) and hides it on phones (app.css `.mouse--controll:not(.true--mobile)`), so with the bar's
+Back hidden a phone had no way back on the page. `nav.js` makes one on touch devices. The profile menu opened at the
+top right, far from the tapped picture, and a second tap opened it again instead of closing it.
 
 Simplicity review 2026-10-20 (the report and the user's choices: claude.ai artifact "Ruby Simplicity Review"):
 - **Top bar:** Home, TV Shows, Movies, Animation, New & Popular, My List. No Trakt link: its menu of nine
@@ -1607,7 +1610,9 @@ Simplicity review 2026-10-20 (the report and the user's choices: claude.ai artif
   wrapper focuses it on computers.
 - **Settings** (`settings.js`): a popup in the middle of the screen with Subtitles (Off / English / Bulgarian
   / Russian), Anime audio, Play the next episode automatically (`playlist_next`), Trailers, Trailer sound,
-  Connect Trakt, Manage profiles and Advanced settings. Advanced opens Lampa's own settings after a PIN: the
+  Trakt, Manage profiles and Advanced settings. One line each: a switch, or what's chosen. It stays open while things
+  are switched (`nohide`) and comes back to the row a choice was made in; until 2026-12-26 every change closed it and
+  started from the top. Advanced opens Lampa's own settings after a PIN: the
   host's `window.lampa_admin_pin` (set before the scripts run, like `lampa_brand`), else one chosen on the
   device the first time (`localStorage` `ruby_admin_pin`). It keeps friends from switching off "Desktop look"
   or "Pick torrents for me" by accident and hides the Jackett key; it isn't security (the page is the user's).
@@ -1617,6 +1622,25 @@ a toggle in Settings flips and stays; Advanced asked to choose a PIN, 1234 typed
 Lampa's settings, 9999 the next time said "Wrong PIN"; `Controller.toggle('menu')` lands on the top bar; one
 click on the search icon opens search with the box focused. The "first click is ignored" seen in the review
 didn't happen again: those were Play's loading showing almost nothing and the unfocused search box.
+
+**Popups in the middle** (`rubyDesktop.centred()`, desktop.js): Settings, Play's messages, "Because you watched", a poster's
+menu. At most 480 px wide Lampa slides its panel up with an animation that keeps its last frame, and Safari lets an
+animation win over `!important` (Chrome doesn't): on iPhones the popup's middle was at 354,702 of 390×780, half of it off
+the screen, until 2026-12-26. The animation is off for these popups.
+
+**The menu of a poster** (`cardmenu.js`, 2026-12-26): a held finger or a right click opened Lampa's "Action" panel with ten
+lists. Now: add to / remove from My List; on Continue watching also the title's page (a click there plays) and "Remove
+from Continue watching", which takes the title out of Lampa's history (its place in the film stays). Nothing on people.
+TVs keep Lampa's.
+
+**Notifications** (desktop.js, `.noty`): a small dark box in the middle at the bottom, above a phone's bar, at the top in
+the player. Lampa's was a bright green bar over the full width, on top of the phone's bar.
+
+Checked 2026-12-26: Chromium at 1440×900, 1280×640 and 390×844 with real clicks and touches (a finger held 1.1 s), a
+Bulgarian profile, and the Mac's WebKit in an off-screen window at 1440×900 and 390×780 with an iPhone user agent and
+scripted clicks. Not on an iPhone or in the simulator (its memory was taken that day): the held finger in iOS Safari is
+still to be tried. That WebKit window needs `_setWindowOcclusionDetectionEnabled:` off, else Safari's engine pauses
+animation frames and the page stays empty.
 
 ## Under the top bar
 

@@ -34,6 +34,8 @@
         '.head__title,.head__logo-icon,.head__menu-icon,.head__actions>.head__action{display:none!important}',
         'body.ruby-at-home .head__backward{display:none!important}',
         '.head__backward{opacity:.8}.head__backward:hover{opacity:1}',
+        // phones and tablets: Lampa shows its arrow only with a mouse (app.css .mouse--controll:not(.true--mobile))
+        'body.touch-device .head__backward{display:flex;align-items:center;opacity:1;color:#fff;margin:-.8em .2em -.8em -.8em;padding:.8em}',
         '.ruby-nav{display:flex;align-items:center;gap:1.7em;margin-left:2.5%;flex:1;min-width:0}',
         '.ruby-nav__links{display:flex;align-items:center;gap:1.7em;min-width:0}',
         '.ruby-nav__brand{font-weight:900;font-size:2em;letter-spacing:-.02em;color:#e50914;text-transform:uppercase;margin-right:1em;cursor:pointer;white-space:nowrap;transform:scaleY(1.12)}',
@@ -59,11 +61,17 @@
         '.ruby-nav__sep{border-top:1px solid rgba(255,255,255,.25);margin:.4em 0}',
         '.ruby-nav__foot{padding:.8em 1em;text-align:center;font-size:.95em;color:#e5e5e5;border-top:1px solid rgba(255,255,255,.25)}',
         '.ruby-nav__foot:hover{text-decoration:underline}',
+        // opened from the phone's bottom bar: right above it (phoneBar), with rows a finger can hit
+        '.ruby-nav__me.from-bar .ruby-nav__menu{position:fixed;top:auto;right:1.5em;padding-top:0}',
+        '.ruby-nav__me.from-bar .ruby-nav__panel{border-radius:1em;overflow:hidden;background:#1a1a1d}.ruby-nav__me.from-bar .ruby-nav__panel::before{display:none}',
+        'body.touch-device .ruby-nav__item{padding:.75em 1em}body.touch-device .ruby-nav__foot{padding:1em}',
         '@media (max-width: 1000px){body:not(.touch-device) .ruby-nav__link:nth-of-type(n+5){display:none}}',
         // touch: the links scroll sideways instead of being cut (all seven fit nowhere on a phone), faded at the
         // right edge; the profile menu opens on tap (no hover), and taps on the page close it
         'body.touch-device .ruby-nav__links{flex:1;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);mask-image:linear-gradient(90deg,#000 85%,transparent);padding-right:2em}',
         'body.touch-device .ruby-nav__links::-webkit-scrollbar{display:none}',
+        // scrolled: faded at the left too, where a cut "ome" stood against the name
+        'body.touch-device .ruby-nav__links.moved{-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 85%,transparent);mask-image:linear-gradient(90deg,transparent,#000 12%,#000 85%,transparent)}',
         'body.touch-device .ruby-nav__caret{display:none}',
         // phones: search is in the bottom bar (phoneBar)
         '@media (max-width: 600px){body.touch-device .ruby-nav__right>.ruby-nav__icon,body.touch-device .ruby-nav__link:nth-of-type(6){display:none}}',   // and My List
@@ -166,6 +174,7 @@
             a.addEventListener('click', function () { go(l); });
             links.appendChild(a);
         });
+        links.addEventListener('scroll', function () { links.classList.toggle('moved', links.scrollLeft > 4); }, { passive: true });
         nav.appendChild(links);
         var right = document.createElement('div'), me = rubyProfiles.current();
         right.className = 'ruby-nav__right';
@@ -179,11 +188,23 @@
         meEl.addEventListener('click', function (e) {
             if (e.target.closest('.ruby-nav__menu')) return;
             fillMenu();
+            meEl.classList.remove('from-bar');
+            menu.style.bottom = '';
             if (rubyDesktop.touch()) meEl.classList.toggle('open');
         });
-        document.addEventListener('click', function (e) { if (!meEl.contains(e.target)) meEl.classList.remove('open'); }, true);
+        // the bottom bar's own picture closes it itself (phoneBar): closed here first, its tap opened it again
+        document.addEventListener('click', function (e) { if (!meEl.contains(e.target) && !e.target.closest('.ruby-bar--me')) meEl.classList.remove('open'); }, true);
         nav.appendChild(right);
         body.insertBefore(nav, actions);
+        // Lampa makes the arrow only where there's a mouse, and phoneBar hides the bottom bar's Back: until 2026-12-26 a
+        // phone had no way back on the page at all
+        if (rubyDesktop.touch() && !body.querySelector('.head__backward')) {
+            var back = document.createElement('div');
+            back.className = 'head__backward';
+            back.innerHTML = rubyIcons.svg('back');
+            back.addEventListener('click', function () { Lampa.Controller.back(); });
+            body.insertBefore(back, body.firstChild);
+        }
         return true;
     }
 
@@ -207,6 +228,8 @@
             var m = document.querySelector('.ruby-nav__me');
             if (!m) return;
             fillMenu();
+            m.classList.add('from-bar');
+            menu.style.bottom = window.innerHeight - bar.getBoundingClientRect().top + 10 + 'px';
             m.classList.toggle('open');
         });
         return true;
@@ -230,9 +253,14 @@
         Lampa.Controller.toggle = function (name) {
             if (name === 'menu' && rubyDesktop.active()) name = 'head';
             var out = toggle.apply(this, [name].concat([].slice.call(arguments, 1)));
-            if (name === 'keybord' && rubyDesktop.active() && !rubyDesktop.touch()) {
+            if (name === 'keybord' && rubyDesktop.active()) {
                 var box = document.querySelector('.simple-keyboard-input');
-                if (box) { box.removeAttribute('disabled'); box.focus(); }
+                // Lampa's "Enter text..." in every box: search says what it finds, a PIN's title already says what to type
+                if (box && box.closest('.search')) box.placeholder = Lampa.Lang.translate('ruby_search_hint');
+                else if (box && box.closest('.settings-input--free')) box.placeholder = '';
+                var done = document.querySelector('.settings-input .simple-keyboard-buttons__enter');   // it said "Ready"
+                if (done) done.textContent = Lampa.Lang.translate('ruby_done');
+                if (box && !rubyDesktop.touch()) { box.removeAttribute('disabled'); box.focus(); }
             }
             return out;
         };
@@ -240,6 +268,10 @@
 
     function start() {
         if (!rubyDesktop.active()) return;
+        Lampa.Lang.add({
+            ruby_search_hint: { en: 'Films, shows, people', bg: 'Филми, сериали, хора' },
+            ruby_done: { en: 'Done', bg: 'Готово' }
+        });
         noSideMenu();
         var tries = 0, t = setInterval(function () {
             // Lampa's header can take a while (a slow plugin or server): keep trying for a minute, not 5 s

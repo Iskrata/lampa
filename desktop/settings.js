@@ -9,77 +9,108 @@
     var PIN = 'ruby_admin_pin';
     var SUBS = { off: 'Off', en: 'English', bg: 'Bulgarian', ru: 'Russian' };
     var LANGS = { en: 'English', bg: 'Български (Bulgarian)' };
+    var ANIME = { en: 'English dub', ja: 'Japanese with English subtitles' };
+
+    // one line per setting: its name, and at the right a switch or what's chosen
+    var CSS = [
+        '.selectbox-item.ruby-set{display:flex;align-items:center;justify-content:space-between;gap:1.5em}',
+        '.ruby-set .selectbox-item__title{min-width:0}',
+        '.ruby-set__value{flex:0 1 auto;display:flex;align-items:center;gap:.35em;font-size:1.15em;line-height:1.3;text-align:right;color:rgba(235,235,245,.6)}',
+        '.ruby-set__value .ruby-icon{transform:rotate(180deg);font-size:.95em;opacity:.7}',
+        '.ruby-switch{flex:none;position:relative;width:3.4em;height:2em;border-radius:1em;background:rgba(255,255,255,.22);transition:background .2s}',
+        '.ruby-switch::after{content:"";position:absolute;top:.2em;left:.2em;width:1.6em;height:1.6em;border-radius:50%;background:#fff;transition:transform .2s}',
+        '.ruby-switch.on{background:#e50914}.ruby-switch.on::after{transform:translateX(1.4em)}'
+    ].join('\n');
 
     function local(k, v) {
         try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; }
     }
-    function onOff(v) { return v ? 'On' : 'Off'; }
 
-    // [{title, subtitle, run}] -> the list; each choice comes back to it
-    function open() {
-        var back = Lampa.Controller.enabled().name;
+    var from = 'content';   // who had the keys before Settings opened
+
+    // The list stays open while things are switched, and comes back to the row a choice was made in (at): it used to
+    // close and start from the top after every change. A row has: on (a switch) or value (what's chosen), and run;
+    // leave: it opens something else, so the list closes first.
+    function open(at) {
+        var now = Lampa.Controller.enabled().name;
+        if (now !== 'select') from = now;
         var subs = Lampa.Storage.field('subtitles_start') ? Lampa.Storage.field('subtitles_lang') || 'en' : 'off';
         var lang = Lampa.Storage.get('ruby_language', 'en') === 'bg' ? 'bg' : 'en';
-        var anime = Lampa.Storage.get('ruby_anime_audio', 'en') === 'ja' ? 'Japanese with English subtitles' : 'English dub';
+        var anime = Lampa.Storage.get('ruby_anime_audio', 'en') === 'ja' ? 'ja' : 'en';
+        var trakt = rubyTrakt.connected();
         var items = [
-            { title: 'Subtitles', subtitle: SUBS[subs] || subs, run: function () {
-                choose('Subtitles', Object.keys(SUBS).map(function (k) { return { title: SUBS[k], value: k, selected: k === subs }; }), function (v) {
-                    Lampa.Storage.set('subtitles_start', v !== 'off');
-                    if (v !== 'off') Lampa.Storage.set('subtitles_lang', v);
-                });
-            } },
-            { title: 'Anime audio', subtitle: anime, run: function () {
-                choose('Anime audio', [{ title: 'English dub', value: 'en', selected: anime === 'English dub' },
-                    { title: 'Japanese with English subtitles', value: 'ja', selected: anime !== 'English dub' }], function (v) { Lampa.Storage.set('ruby_anime_audio', v); });
-            } },
+            choice('Subtitles', SUBS, subs, SUBS[subs] || subs, function (v) {
+                Lampa.Storage.set('subtitles_start', v !== 'off');
+                if (v !== 'off') Lampa.Storage.set('subtitles_lang', v);
+            }),
+            choice('Anime audio', ANIME, anime, anime === 'ja' ? 'Japanese' : 'English dub', function (v) { Lampa.Storage.set('ruby_anime_audio', v); }),
             // this profile's language: Lampa's menus and the titles and descriptions (profiles.js sets it at the
             // page's start, so the page reloads; the change goes to the server as it closes)
-            { title: 'Language', subtitle: LANGS[lang] || LANGS.en, run: function () {
-                choose('Language', Object.keys(LANGS).map(function (k) { return { title: LANGS[k], value: k, selected: k === lang }; }), function (v) {
-                    if (v === lang) return;
-                    Lampa.Storage.set('ruby_language', v);
-                    setTimeout(function () { location.reload(); }, 300);
-                });
-            } },
-            toggle('Play the next episode automatically', 'playlist_next'),
-            toggle('Trailers', 'ruby_hero_trailers'),
-            toggle('Trailer sound', 'ruby_trailer_sound'),
-            window.rubyAirHdr && rubyAirHdr.offered() ? { title: 'Subtitles on the TV for 4K HDR (test)', subtitle: onOff(rubyAirHdr.on()), run: function () {
-                rubyAirHdr.on(!rubyAirHdr.on());
-                again();
-            } } : null,
-            { title: rubyTrakt.connected() ? 'Trakt' : 'Connect Trakt', subtitle: rubyTrakt.connected() ? 'Connected' : 'Sync what you watch with trakt.tv', run: function () {
-                if (!rubyTrakt.connected()) rubyTrakt.connect();
-                else again();
-            } },
-            { title: 'Manage profiles', run: function () { rubyProfiles.manage(); } },
-            { title: 'Advanced settings', subtitle: 'Needs the PIN', run: advanced }
+            choice('Language', LANGS, lang, lang === 'bg' ? 'Български' : 'English', function (v) {
+                if (v === lang) return;
+                Lampa.Storage.set('ruby_language', v);
+                setTimeout(function () { location.reload(); }, 300);
+            }),
+            stored('Play the next episode automatically', 'playlist_next'),
+            stored('Trailers', 'ruby_hero_trailers'),
+            stored('Trailer sound', 'ruby_trailer_sound'),
+            window.rubyAirHdr && rubyAirHdr.offered() ? toggle('Subtitles on the TV for 4K HDR (test)', rubyAirHdr.on(), function (v) { rubyAirHdr.on(v); }) : null,
+            trakt ? { title: 'Trakt', value: 'Connected' } : { title: 'Trakt', value: 'Not connected', arrow: true, leave: true, run: function () { rubyTrakt.connect(); } },
+            { title: 'Manage profiles', value: '', arrow: true, leave: true, run: function () { rubyProfiles.manage(); } },
+            { title: 'Advanced settings', value: 'Needs the PIN', arrow: true, leave: true, run: advanced }
         ].filter(Boolean);
-        function toggle(title, key) {
-            var on = Lampa.Storage.field(key) !== false && Lampa.Storage.field(key) !== 'false';
-            return { title: title, subtitle: onOff(on), run: function () { Lampa.Storage.set(key, !on); again(); } };
+        if (items[at]) items[at].selected = true;   // Lampa puts the focus there, and scrolls to it
+
+        function toggle(title, on, set) {
+            var item = { title: title, on: on, run: function (row) {
+                item.on = !item.on;
+                set(item.on);
+                row.find('.ruby-switch').toggleClass('on', item.on);
+            } };
+            return item;
         }
-        function again() { setTimeout(open, 50); }
-        function choose(title, opts, set) {
-            rubyDesktop.centred();
-            Lampa.Select.show({
-                title: title, items: opts,
-                onSelect: function (a) { set(a.value); again(); },
-                onBack: again
-            });
+        function stored(title, key) {
+            var v = Lampa.Storage.field(key);
+            return toggle(title, v !== false && v !== 'false', function (on) { Lampa.Storage.set(key, on); });
         }
+        function choice(title, names, chosen, value, set) {
+            var item = { title: title, value: value, arrow: true, run: function () {
+                var again = function () { open(items.indexOf(item)); };
+                rubyDesktop.centred();
+                Lampa.Select.show({
+                    title: title,
+                    items: Object.keys(names).map(function (k) { return { title: names[k], value: k, selected: k === chosen }; }),
+                    onSelect: function (a) { set(a.value); again(); },
+                    onBack: again
+                });
+            } };
+            return item;
+        }
+
         rubyDesktop.centred();
         Lampa.Select.show({
             title: 'Settings',
             items: items,
-            onSelect: function (a) { a.run(); },
-            onBack: function () { Lampa.Controller.toggle(back === 'select' ? 'content' : back); }
+            nohide: true,
+            nomark: true,
+            onDraw: function (row, a) {
+                row.addClass('ruby-set');
+                if (a.on !== undefined) return row.append('<div class="ruby-switch' + (a.on ? ' on' : '') + '"></div>');
+                var value = $('<div class="ruby-set__value"></div>').text(a.value);
+                if (a.arrow) value.append(rubyIcons.svg('back'));
+                row.append(value);
+            },
+            onSelect: function (a, row) {
+                if (!a.run) return;
+                if (a.leave) Lampa.Select.close();
+                a.run(row);
+            },
+            onBack: function () { Lampa.Controller.toggle(from); }
         });
     }
 
     // Lampa's own settings once the PIN is right; the first time on a device without a host PIN, it's chosen
     function advanced() {
-        Lampa.Select.close();
         var pin = window.lampa_admin_pin || local(PIN);
         var ask = function (title, done) {
             // the system keyboard where there is one (Lampa's own on-screen pad took one typed digit of four)
@@ -104,8 +135,13 @@
     }
 
     var t = setInterval(function () {
-        if (!window.Lampa || !Lampa.Select || !Lampa.Input || !Lampa.Storage || !window.rubyDesktop || !rubyDesktop.centred || !window.rubyTrakt || !window.rubyProfiles) return;
+        if (!window.Lampa || !Lampa.Select || !Lampa.Input || !Lampa.Storage || !window.rubyDesktop || !rubyDesktop.centred || !window.rubyTrakt || !window.rubyProfiles || !window.rubyIcons) return;
         clearInterval(t);
-        window.rubySettings = { open: open };
+        var st = document.createElement('style');
+        st.id = 'ruby-settings';
+        st.textContent = CSS;
+        document.head.appendChild(st);
+        // no arguments from a caller's event: open(at) is for coming back from a choice
+        window.rubySettings = { open: function () { open(); } };
     }, 100);
 })();

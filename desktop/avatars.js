@@ -30,7 +30,7 @@
         '.ruby-avs__img{width:100%;aspect-ratio:1;border-radius:.3em;background:#333 center/cover;box-shadow:0 0 0 2px transparent;transition:box-shadow .15s,transform .15s}',
         '.ruby-avs__p:hover .ruby-avs__img{transform:scale(1.06)}',
         '.ruby-avs__p.on .ruby-avs__img{box-shadow:0 0 0 2px #141414,0 0 0 4px #fff}',
-        '.ruby-avs__name{margin-top:.35em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+        '.ruby-avs__name{margin-top:.6em;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
         '.ruby-avs__none .ruby-avs__img{display:flex;align-items:center;justify-content:center;color:#999;font-size:1.6em}'
     ].join('\n');
 
