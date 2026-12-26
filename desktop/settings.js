@@ -71,7 +71,9 @@
         }
         function stored(title, key) {
             var v = Lampa.Storage.field(key);
-            return toggle(title, v !== false && v !== 'false', function (on) { Lampa.Storage.set(key, on); });
+            // as text, like Lampa's own settings: a false itself reads back as "not set", so the default, until the page is
+            // loaded again. Trailers and the next episode, on by default, couldn't be turned off (found 2026-12-26)
+            return toggle(title, v !== false && v !== 'false', function (on) { Lampa.Storage.set(key, on + ''); });
         }
         function choice(title, names, chosen, value, set) {
             var item = { title: title, value: value, arrow: true, run: function () {
@@ -118,6 +120,9 @@
                 Lampa.Controller.toggle('content');
                 done((v || '').trim());
             });
+            // a phone's number pad, not its letters
+            var field = document.querySelector('.settings-input--free .simple-keyboard-input');
+            if (field && !/\D/.test(pin || '')) field.setAttribute('inputmode', 'numeric');
         };
         if (!pin) return ask('Choose a PIN for Advanced settings', function (v) {
             if (v.length < 4) return Lampa.Noty.show('Use at least 4 digits');

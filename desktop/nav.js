@@ -54,13 +54,13 @@
         '.ruby-nav__panel{min-width:17em;background:rgba(0,0,0,.92);border:1px solid rgba(255,255,255,.15);font-size:1.1em;position:relative}',
         '.ruby-nav__panel::before{content:"";position:absolute;right:1.6em;top:-.9em;border:.45em solid transparent;border-bottom-color:#e5e5e5}',
         '.ruby-nav__item{display:flex;align-items:center;gap:.8em;padding:.55em 1em;color:#e5e5e5;white-space:nowrap}',
-        '.ruby-nav__item:hover span{text-decoration:underline}',
-        '.ruby-nav__who{font-weight:700;color:#fff}.ruby-nav__who:hover span{text-decoration:none}',
+        'body:not(.touch-device) .ruby-nav__item:hover span{text-decoration:underline}',
+        '.ruby-nav__who{font-weight:700;color:#fff}body:not(.touch-device) .ruby-nav__who:hover span{text-decoration:none}',
         '.ruby-nav__item .ruby-avatar{width:2.4em;height:2.4em}',
         '.ruby-nav__item>.ruby-icon{font-size:1.5em;margin:0 .05em;color:#b3b3b3}',
         '.ruby-nav__sep{border-top:1px solid rgba(255,255,255,.25);margin:.4em 0}',
         '.ruby-nav__foot{padding:.8em 1em;text-align:center;font-size:.95em;color:#e5e5e5;border-top:1px solid rgba(255,255,255,.25)}',
-        '.ruby-nav__foot:hover{text-decoration:underline}',
+        'body:not(.touch-device) .ruby-nav__foot:hover{text-decoration:underline}',
         // opened from the phone's bottom bar: right above it (phoneBar), with rows a finger can hit
         '.ruby-nav__me.from-bar .ruby-nav__menu{position:fixed;top:auto;right:1.5em;padding-top:0}',
         '.ruby-nav__me.from-bar .ruby-nav__panel{border-radius:1em;overflow:hidden;background:#1a1a1d}.ruby-nav__me.from-bar .ruby-nav__panel::before{display:none}',
@@ -183,7 +183,9 @@
             '<div class="ruby-nav__menu"><div class="ruby-nav__panel"></div></div></div>';
         right.firstChild.addEventListener('click', function () { action('open--search'); });
         menu = right.querySelector('.ruby-nav__menu');
-        right.querySelector('.ruby-nav__me').addEventListener('mouseenter', fillMenu);
+        // not on touch: a tap on a row sends a mouseenter first, which rebuilt the menu under the finger, and Safari then
+        // drops the click (its row is gone): the first tap in this menu did nothing on iPhones (found 2026-12-26)
+        right.querySelector('.ruby-nav__me').addEventListener('mouseenter', function () { if (!rubyDesktop.touch()) fillMenu(); });
         var meEl = right.querySelector('.ruby-nav__me');
         meEl.addEventListener('click', function (e) {
             if (e.target.closest('.ruby-nav__menu')) return;
@@ -275,6 +277,7 @@
         noSideMenu();
         var tries = 0, t = setInterval(function () {
             // Lampa's header can take a while (a slow plugin or server): keep trying for a minute, not 5 s
+            if (!rubyProfiles.current()) return;   // a device's first visit, until someone is picked: nobody to draw yet
             if (build() || ++tries > 600) {
                 clearInterval(t);
                 document.body.classList.add('ruby-nav-ready');   // desktop.js keeps the TV header hidden until now

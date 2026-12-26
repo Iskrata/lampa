@@ -146,7 +146,7 @@
         });
         var watch = setInterval(function () {
             if (!document.body.contains(host)) { clearInterval(watch); stop(); return; }
-            if ((frame || timer) && !visible()) stop();
+            if ((frame || timer) && (!visible() || !on())) stop();   // or turned off in Settings meanwhile
         }, 400);
         // the speaker button may be moved elsewhere (title.js puts it above the page content)
         return {

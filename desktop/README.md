@@ -1644,8 +1644,21 @@ search box says "Films, shows, people", in Bulgarian for a Bulgarian profile (`r
 
 Checked 2026-12-26: Chromium at 1440×900, 1280×640 and 390×844 with real clicks and touches (a finger held 1.1 s), a
 Bulgarian profile, and the Mac's WebKit in an off-screen window at 1440×900 and 390×780 with an iPhone user agent and
-scripted clicks. Not on an iPhone or in the simulator (its memory was taken that day): the held finger in iOS Safari is
-still to be tried. The WebKit window is `tools/webkit-check.swift`.
+scripted clicks (`tools/webkit-check.swift`). Then in the iOS 27 simulator's Safari (iPhone 17) with real taps: the held finger on
+Continue watching and in the middle of Movies, a row, a tap beside, a short tap, scrolling over posters, Settings, the PIN
+box, the arrow, Search. Not on a real iPhone. The simulator showed four faults the other two didn't:
+
+- **The profile menu's first tap did nothing.** A tap sends a mouseenter first, which rebuilt the menu under the finger, and
+  Safari drops the click when what was touched is gone (`nav.js`). The menu is rebuilt on mouseenter only with a mouse.
+- **Half the page black after typing.** iOS sends no window `resize` for its keyboard, only `visualViewport`'s. Lampa measured the
+  page as the text box closed, with the keyboard still up (441 px instead of 596), and everything below stayed cut off.
+  `desktop.js` `keyboardGone()` measures again once it's gone.
+- **Trailers and "Play the next episode" couldn't be turned off** until the page was loaded again (every browser): Lampa's
+  `Storage.get` takes a `false` in memory for "not set" and returns the default, here on. Save switches as text (`'false'`), as
+  Lampa's own settings do. A trailer that plays when they are turned off stops.
+- The PIN box brought up letters; now the number pad (`inputmode`), unless the PIN has letters.
+
+Taps sent within a few tens of ms land before a menu is open: leave about a second between them, as a person does.
 
 ## Under the top bar
 

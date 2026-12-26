@@ -323,11 +323,23 @@
         };
     }
 
+    // iOS sends no window resize for its keyboard, only the visual viewport's. Lampa measured the page once more as a text
+    // box closed, with the keyboard still up, and kept that height: after typing anything the lower half of the page was
+    // black (a PIN: 441 px of 596, found 2026-12-26). So it measures again once the keyboard is gone.
+    function keyboardGone() {
+        var vv = window.visualViewport, t = 0;
+        if (!vv) return;
+        vv.addEventListener('resize', function () {
+            clearTimeout(t);
+            t = setTimeout(function () { if (Math.abs(vv.height * vv.scale - window.innerHeight) < 2) Lampa.Layer.update(); }, 150);
+        });
+    }
+
     // Lampa's "Background" setting blurs the focused title's image in JavaScript on every focus change;
     // it is invisible under glass.js's colour light, so turn it off on computers (Settings -> Interface ->
     // Background shows it). The header is shown after 4 s even if nav.js never takes it over.
     function lighten() {
-        if (Lampa.Storage.field('background')) Lampa.Storage.set('background', false);
+        if (Lampa.Storage.field('background')) Lampa.Storage.set('background', 'false');   // as text, see settings.js stored()
         setTimeout(function () { document.body.classList.add('ruby-nav-ready'); }, 4000);
     }
 
@@ -498,6 +510,7 @@
         sharpImages();
         if (factor()) lighten();
         wheelScrolls();
+        keyboardGone();
         apply();
     }
 
