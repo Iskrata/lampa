@@ -113,7 +113,10 @@ counts.** A browser's copy is only a cache, because Lampa reads its storage sync
   - **2026-10-18:** an iPhone's first contact sent its old, empty local "Me", which was `p1` too.
   - **2026-10-20 10:37:** a stale `ruby.iskrata.dev` tab wiped the Trakt login and history.
   - **2026-10-20 14:50:** the same tab added one title to My List and put its old lists back.
-- **Which profile a device is on** stays on the device.
+- **Which profile a device is on** stays on the device. If that profile was deleted on another one, the device asks "Who's
+  watching?" and saves nothing until someone is picked (a TV, which has no picker, goes on as the first profile). Until
+  2026-12-26 every device went on as the first profile without asking, and what the deleted profile had here went into
+  that person's history (reproduced on the dev server with the version before, gone with the fix).
 - **A browser's first contact** adds its own profiles to the shared list. Its untouched default "Me"
   isn't added.
   - A profile whose id is taken by a differently named one (every browser's first profile is `p1`) gets a
@@ -1651,7 +1654,8 @@ box, the arrow, Search. Not on a real iPhone. The simulator showed four faults t
 - **The profile menu's first tap did nothing.** A tap sends a mouseenter first, which rebuilt the menu under the finger, and
   Safari drops the click when what was touched is gone (`nav.js`). The menu is rebuilt on mouseenter only with a mouse.
 - **Half the page black after typing.** iOS sends no window `resize` for its keyboard, only `visualViewport`'s. Lampa measured the
-  page as the text box closed, with the keyboard still up (441 px instead of 596), and everything below stayed cut off.
+  page as the text box closed, with the keyboard still up (441 px instead of 596), and everything below stayed cut off. Measured
+  with the PIN box; Search and back was only tried with the fix (596 px).
   `desktop.js` `keyboardGone()` measures again once it's gone.
 - **Trailers and "Play the next episode" couldn't be turned off** until the page was loaded again (every browser): Lampa's
   `Storage.get` takes a `false` in memory for "not set" and returns the default, here on. Save switches as text (`'false'`), as

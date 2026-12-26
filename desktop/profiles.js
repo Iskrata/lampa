@@ -174,14 +174,24 @@
         });
     }
     function listed() {
+        if (!find(state.current)) {   // deleted on another device, or a new browser's "Me" where the list has no p1
+            log('profile gone from the list', { to: state.list[0].id });
+            if (TV) {   // no picker there: the first profile
+                ls.setItem(SWITCH, state.list[0].id);
+                save();
+                return location.replace(location.pathname);
+            }
+            // ask who it is, and nothing is saved until then. Until 2026-12-26 it went on as the first profile without
+            // asking, so what was watched next went into someone else's history. No copy of that profile is loaded here:
+            // picking it loads it (switchTo).
+            state.current = state.list[0].id;
+            state.chosen = false;
+            state.dataV = state.dataT = undefined;
+            save();
+            return picker(false);
+        }
         save();
         if (root && !root.classList.contains('manage') && !root.querySelector('.ruby-who__form')) picker(false);   // refresh an open picker
-        if (!find(state.current)) {   // deleted on another device: move to the first profile, then pick again
-            state.chosen = false;
-            ls.setItem(SWITCH, state.list[0].id);
-            save();
-            return location.replace(location.pathname);
-        }
         refresh('start');
     }
     // this browser's first contact with the shared list: its own profiles join it. Every browser's first profile

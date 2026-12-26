@@ -277,7 +277,6 @@
         noSideMenu();
         var tries = 0, t = setInterval(function () {
             // Lampa's header can take a while (a slow plugin or server): keep trying for a minute, not 5 s
-            if (!rubyProfiles.current()) return;   // a device's first visit, until someone is picked: nobody to draw yet
             if (build() || ++tries > 600) {
                 clearInterval(t);
                 document.body.classList.add('ruby-nav-ready');   // desktop.js keeps the TV header hidden until now

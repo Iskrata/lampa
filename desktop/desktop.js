@@ -324,8 +324,8 @@
     }
 
     // iOS sends no window resize for its keyboard, only the visual viewport's. Lampa measured the page once more as a text
-    // box closed, with the keyboard still up, and kept that height: after typing anything the lower half of the page was
-    // black (a PIN: 441 px of 596, found 2026-12-26). So it measures again once the keyboard is gone.
+    // box closed, with the keyboard still up, and kept that height: after typing a PIN the lower part of the page was
+    // black (441 px of 596, found 2026-12-26). So it measures again once the keyboard is gone.
     function keyboardGone() {
         var vv = window.visualViewport, t = 0;
         if (!vv) return;
