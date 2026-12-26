@@ -59,7 +59,7 @@
         '.settings-input--free .settings-input__content{background:transparent!important;width:min(30em,100%);box-sizing:border-box}',
         '.settings-input--free .settings-input__title{font-size:1.7em;font-weight:600}',
         '.settings-input--free .simple-keyboard-input{background:rgba(255,255,255,.1)!important;border:1px solid rgba(255,255,255,.25)!important;border-radius:.4em!important;padding:.6em .8em!important;-webkit-text-security:disc}',
-        '.settings-input--free .simple-keyboard-mic{display:none!important}.settings-input--free .simple-keyboard-buttons{margin-left:0;padding-left:0}',
+        '.settings-input--free .simple-keyboard-mic{display:none!important}.settings-input--free .simple-keyboard-buttons{left:0!important}',
         // only some of Lampa's rows have an icon by their name ("Popular": a flame on a white disc), in another size
         '.items-line__title .full-person--svg{padding:0;background:none}.items-line__title .full-person--svg .full-person__photo{display:none}',
         '.items-line__title .full-person--svg .full-person__body{padding:0;margin:0}.items-line__title .full-person--svg .full-person__name{font-size:1em;font-weight:inherit}',
