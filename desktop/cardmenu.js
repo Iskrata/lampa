@@ -41,8 +41,19 @@
             var card = e.target.closest && e.target.closest('.card');
             if (!card || !card.card_data) return;
             e.stopImmediatePropagation();
-            if (isTitle(card.card_data)) open(card, card.card_data);
+            if (!isTitle(card.card_data)) return;
+            held = finger;
+            open(card, card.card_data);
         }, true);
+        // the finger that opened the menu: lifting it sends a click to whatever is under it by then, the dark area
+        // around the menu (it closed at once) or one of its rows (found 2026-12-26)
+        var finger = false, held = false;
+        document.addEventListener('touchstart', function () { finger = true; held = false; }, true);
+        document.addEventListener('touchcancel', function () { finger = held = false; }, true);
+        document.addEventListener('touchend', function (e) {
+            if (held && e.cancelable) e.preventDefault();
+            finger = held = false;
+        }, { capture: true, passive: false });
         // lifting the finger is a tap on the poster too: not while its menu is open
         document.addEventListener('hover:enter', function (e) {
             if (Lampa.Select.opened() && e.target.closest && e.target.closest('.card')) e.stopImmediatePropagation();

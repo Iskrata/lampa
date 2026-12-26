@@ -1631,10 +1631,16 @@ the screen, until 2026-12-26. The animation is off for these popups.
 **The menu of a poster** (`cardmenu.js`, 2026-12-26): a held finger or a right click opened Lampa's "Action" panel with ten
 lists. Now: add to / remove from My List; on Continue watching also the title's page (a click there plays) and "Remove
 from Continue watching", which takes the title out of Lampa's history (its place in the film stays). Nothing on people.
-TVs keep Lampa's.
+TVs keep Lampa's. Lifting the finger sends a click to whatever is under it by then, the dark area (the menu closed at once) or
+a row of the menu, so that `touchend` is cancelled; a tap on the poster is ignored while the menu is open (on Continue watching
+it would play).
 
 **Notifications** (desktop.js, `.noty`): a small dark box in the middle at the bottom, above a phone's bar, at the top in
 the player. Lampa's was a bright green bar over the full width, on top of the phone's bar.
+
+**The PIN box and other one-line text boxes** (desktop.js `.settings-input--free`, nav.js `ruby_done`): dark, in the middle, a
+framed field, hidden digits, "Done" (it said "Ready"), no microphone (Lampa leaves `left:3.4em` for it before the buttons). The
+search box says "Films, shows, people", in Bulgarian for a Bulgarian profile (`ruby_search_hint`).
 
 Checked 2026-12-26: Chromium at 1440×900, 1280×640 and 390×844 with real clicks and touches (a finger held 1.1 s), a
 Bulgarian profile, and the Mac's WebKit in an off-screen window at 1440×900 and 390×780 with an iPhone user agent and
