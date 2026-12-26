@@ -183,7 +183,7 @@ that day, 20 tiles: 1,115 px of content in 390×664, 840 in 1440×780, 1,103 in 
 ### Welcome guide
 
 `welcome.js` (2026-12-25): a new profile's first page opens on a card about what this is, in steps
-(three on Ruby; one card with all the lines until 2026-12-26, the user's call). Why: the
+(four on Ruby; one card with all the lines until 2026-12-26, the user's call). Why: the
 server's log of one new viewer's two visits. They closed Vanilla Sky 4 s after Play, 17 s before it was ready.
 - **The words are the host's:** `window.lampa_welcome = { since, steps: [{ icon, title, text, button }] }` in its init
   script, like `lampa_brand`. `{name}` is the profile's name. Without it nothing shows.
@@ -198,6 +198,9 @@ Checked 2026-12-25 in the dev server, WebKit at 390×844 and Chrome at 1440×900
 (still there), close it, reload (gone), and a second browser on the same profile (none).
 The steps, 2026-12-26: Chrome at 390×780 and 320×568 (taps, swipes, a 20-letter name) and 1440×900 (keys),
 and Safari on the iOS 27 simulator (iPhone 17) with real taps and a swipe.
+Ruby's third step, watching on a TV (2026-12-26): AirPlay where the browser has it (`WebKitPlaybackTargetAvailabilityEvent`),
+and the address for the TV's browser, where a phone signs it in (server/auth/README.md). Checked in Chrome at 390×780,
+320×568 and 1440×900, not in Safari.
 
 ## My List
 
