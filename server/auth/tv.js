@@ -7,7 +7,7 @@
 const crypto = require('crypto');
 
 const LIFE = 10 * 6e4;           // a code works this long
-const FRESH = 2 * 6e4;           // with less than this left, a page load gets a new code
+const FRESH = 2 * 6e4;           // with less than this left, someone opening the page gets a new code
 const MAX = 300, MAX_ADDR = 10;  // anyone can open the sign-in page: the oldest pairing makes room
 
 // browsers of TVs, sticks and consoles; one that says it is a computer has a link to the code on the sign-in page
@@ -78,7 +78,7 @@ function pairings(now) {
         });
     }
     function approve(p, mark, w) { p.ok = { mark: mark, w: w }; if (p.wake) p.wake(); }
-    return { create, mine, find, live, wait, approve, drop, fresh: p => live(p) && p.until - now() > FRESH, count: () => all.size };
+    return { create, mine, find, live, wait, approve, drop, fresh: p => p.until - now() > FRESH, count: () => all.size };
 }
 
 module.exports = { pairings, qr, nameOf, available: !!qrcode, isTv: ua => TV.test(ua), isPhone: ua => PHONE.test(ua) && !TV.test(ua), LIFE };

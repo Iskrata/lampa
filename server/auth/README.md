@@ -31,7 +31,10 @@ A long password is slow to type with a remote. On a TV, `/login` shows a QR code
 - **The yes is a POST** from this site, by a browser with a session. Opening the link does nothing by itself.
 - **What is left to people:** someone could send a signed-in person the link of their own screen's code. The question says
   so ("Only if the TV in front of you shows this number"), names the device and says when it is on another network.
-- **A code lasts 10 minutes and works once.** Then the TV stops asking and has a button for a new one. Pairings live in
+- **A code lasts 10 minutes and works once.** A TV left alone keeps its code all that time, then stops asking and has a
+  button for a new one. Someone opening the page in the last 2 minutes gets a new code; the old one ends there, unless a
+  phone has already said yes to it. (The first version, live for half an hour, changed the code under a waiting TV as well:
+  a phone could say yes to the old one and read "Done" while the TV stayed out, and a TV left alone never stopped.) Pairings live in
   memory (300 at most, 10 per address, the oldest goes first): after a restart the TV shows a new code by itself. A
   password changed between the yes and the TV's next request cancels it.
 - **Bans don't stop it.** A banned address, or a closed sign-in, still gets the code: there is nothing to guess in it, and
@@ -122,10 +125,11 @@ handle {
 - **Cost:** `/auth/check` with a session took 0.16 ms (median) and 1.0 ms (p99) over 500 requests.
 - **Not tested in Safari:** safaridriver needs Safari's "Allow remote automation", which was off.
 
-The TV's sign-in (2026-12-26, Mac): 51 checks over HTTP against the real handler, with a clock of its own: the normal way,
+The TV's sign-in (2026-12-26, Mac): 54 checks over HTTP against the real handler, with a clock of its own: the normal way,
 and no session, another site's POST, a GET, a wrong or missing secret, a second use, an expired code, a password
-change, a banned address, and 2000 addresses asking for codes (7 ms a page). In Chrome with an LG TV's user agent
+change, a banned address, a yes around the change of codes, a TV left alone, and 2000 addresses asking for codes (7 ms a page). In Chrome with an LG TV's user agent
 (1920×1080 and 960×540) and a phone's: `zbarimg` read the code off a screenshot, and the TV was in the app 0.2 s after the
-tap. The same checks passed six times on the host too (Node 24.21, 1.7 ms a page).
+tap. 51 of them passed six times on the host too (Node 24.21, 1.7 ms a page). With a second Caddy there, the service
+stopped and started under a waiting TV: 2 s later it had a new code. Live, through Cloudflare, the wait is held its full 50 s.
 One run on a Mac at load 200 ended in a connection reset on the test's side; it didn't come back in nine full runs, and the
 cause is unknown. **Not tested:** a real TV's browser, and a real phone's camera.

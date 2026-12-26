@@ -245,7 +245,7 @@ function handler(opts) {
         const until = banned(w), e = q.get('e');
         // the code also while sign-in is closed or this address banned: nothing to guess in it, and typing a long
         // password with a remote is how a home gets banned
-        if (tv.available && (q.has('qr') || tv.isTv(w.ua) && !q.has('pw') && !e)) return tvLogin(req, res, w, next, e === 'old');
+        if (tv.available && (q.has('qr') || tv.isTv(w.ua) && !q.has('pw') && !e)) return tvLogin(req, res, w, next, e);
         const o = { next: next, qrUrl: tv.available && !tv.isPhone(w.ua) ? tvUrl(next) : '' };
         if (until) return showPage(res, Object.assign(o, { closed: true, msg: 'Too many wrong passwords from this network. Try again in ' + span(until - now()) + '.' }));
         if (closedUntil > now()) return showPage(res, Object.assign(o, { closed: true, msg: 'Sign-in is paused for ' + span(closedUntil - now()) + '. Devices already signed in keep working.' }));
@@ -254,13 +254,17 @@ function handler(opts) {
 
     // ---- a TV signs in with a phone (tv.js)
     const tvUrl = (next, e) => '/login?qr=1&' + (e ? 'e=' + e + '&' : '') + 'next=' + encodeURIComponent(next);
-    function tvLogin(req, res, w, next, old) {
+    // e: 'wait' when the TV's own waiting brought it back here, 'old' when its code ran out
+    function tvLogin(req, res, w, next, e) {
         const urls = { passwordUrl: '/login?pw=1&next=' + encodeURIComponent(next), newUrl: tvUrl(next) };
         const host = String(req.headers.host || '');
-        if (old || req.method === 'HEAD' || !/^[\w.:-]+$/.test(host)) return showPage(res, urls, tvPage);
-        // a page load again (every wait ends in one) keeps the code on the screen
         let p = pairs.mine(cookies(req)[TV_COOKIE]);
-        if (!pairs.fresh(p)) {
+        // a TV left alone stops once its code runs out, instead of asking for new ones forever
+        if (e === 'old' || e === 'wait' && p && !pairs.live(p) || req.method === 'HEAD' || !/^[\w.:-]+$/.test(host)) return showPage(res, urls, tvPage);
+        // the code on the screen stays while the TV waits, and always once a phone has said yes to it. Only someone
+        // opening the page near its end gets a new one, and the old one ends there: a phone still asking about it is told
+        if (!pairs.live(p) || !(p.ok || e === 'wait' || pairs.fresh(p))) {
+            if (p) pairs.drop(p);
             const made = pairs.create(w);
             p = made.p;
             res.setHeader('Set-Cookie', cookie(TV_COOKIE, made.cookie, tv.LIFE));
@@ -272,12 +276,12 @@ function handler(opts) {
     async function tvWait(req, res, w, q) {
         const next = safeNext(q.get('next')), sent = cookies(req)[TV_COOKIE], p = pairs.mine(sent);
         if (session(req)) return go(res, 303, next);
-        if (!p) return go(res, 303, sent ? tvUrl(next) : '/login?pw=1&e=cookie&next=' + encodeURIComponent(next));
+        if (!p) return go(res, 303, sent ? tvUrl(next, 'wait') : '/login?pw=1&e=cookie&next=' + encodeURIComponent(next));
         if (pairs.live(p)) await pairs.wait(p, opts.hold !== undefined ? opts.hold : TV_HOLD, end => res.on('close', end));
         if (res.destroyed) return;   // the TV left: the phone's yes waits for its next page load
         if (!pairs.live(p)) return go(res, 303, tvUrl(next, 'old'));
         // a password changed after the yes signs everyone out, this TV too
-        if (!p.ok || pairs.find(p.code) !== p) return go(res, 303, tvUrl(next));
+        if (!p.ok || pairs.find(p.code) !== p) return go(res, 303, tvUrl(next, 'wait'));
         pairs.drop(p);
         if (p.ok.mark !== password().mark) return go(res, 303, tvUrl(next));
         startSession(res, w, 'tv', p.ok.w);
