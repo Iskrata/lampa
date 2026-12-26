@@ -1639,8 +1639,7 @@ the player. Lampa's was a bright green bar over the full width, on top of the ph
 Checked 2026-12-26: Chromium at 1440×900, 1280×640 and 390×844 with real clicks and touches (a finger held 1.1 s), a
 Bulgarian profile, and the Mac's WebKit in an off-screen window at 1440×900 and 390×780 with an iPhone user agent and
 scripted clicks. Not on an iPhone or in the simulator (its memory was taken that day): the held finger in iOS Safari is
-still to be tried. That WebKit window needs `_setWindowOcclusionDetectionEnabled:` off, else Safari's engine pauses
-animation frames and the page stays empty.
+still to be tried. The WebKit window is `tools/webkit-check.swift`.
 
 ## Under the top bar
 
