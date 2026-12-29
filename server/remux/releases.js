@@ -8,6 +8,7 @@
 // Journal's page, tv 65491), or until it plays (picked by hand). One that played for a title comes first in its
 // resolution for that title. Kept across restarts in REMUX_RELEASES:
 //   { "<m|t><tmdb>": { "<hash>": { ok: time, fail: time, wrong: time, why, title, slow: times, slowAt: time } } }
+//   * lacks: episodes it hasn't got, though its name says so ("S04" without S4E14): not offered for those (["4x14"])
 //   * slow: it kept a player waiting (paced() below, or the player's own report): out for SLOW_KEEP_MS, longer each
 //     time, and not "played first" again until CLEAN_S of it played without a freeze
 'use strict';
@@ -141,11 +142,22 @@ function wrong(tmdb, kind, hash, why, name) {
     console.log(`${hash.slice(0, 8)} is not ${key} (${why}): not offered for it again`);
 }
 
+// a pack without one of its episodes, by its file names (warm.js, desktop/play.js): never offered for that one again.
+// Desperate Housewives' S04 SiGMA pack 363e31e3 has no S4E14 and was offered first for it (2026-12-29)
+function lacks(tmdb, hash, season, episode, name) {
+    const key = titleKey(tmdb, 'tv'), t = titles[key] = titles[key] || {}, h = hash.toLowerCase(), r = t[h] = t[h] || {}, ep = `${+season}x${+episode}`;
+    if (name && !r.title) r.title = name;
+    if ((r.lacks = r.lacks || []).includes(ep)) return;
+    r.lacks.push(ep);
+    save();
+    console.log(`${h.slice(0, 8)} has no S${+season}E${+episode} of ${key}: not offered for it again`);
+}
+
 // { played: Set, failed: Set, wrong: Set } of hashes: played for this title, failed for any within its reason's
 // FAIL_KEEP_MS; whichever happened last counts.
 // wrong: another film for this title. failedNames / wrongNames: those release names through nameKey, for a
-// release whose hash isn't known (pick.js)
-function of(tmdb, kind, nameKey) {
+// release whose hash isn't known (pick.js). lacking / lackingNames: without the episode asked for (target)
+function of(tmdb, kind, nameKey, target) {
     const last = {}, now = Date.now();   // hash -> { ok, fail, why, title } latest across titles
     for (const t of Object.values(titles)) for (const [h, r] of Object.entries(t)) {
         const l = last[h] = last[h] || { ok: 0, fail: 0 };
@@ -160,12 +172,13 @@ function of(tmdb, kind, nameKey) {
         if (!slow && !(l.fail > l.ok && now - l.fail < failKeep(l.why))) continue;
         bad.add(h); why.set(h, slow ? 'slow' : l.why); if (l.title && nameKey) names.add(nameKey(l.title));
     }
-    const wrongs = new Set(), wrongNames = new Set();
+    const wrongs = new Set(), wrongNames = new Set(), lacking = new Set(), lackingNames = new Set(), ep = target && `${target.season}x${target.episode}`;
     for (const [h, r] of Object.entries(titles[titleKey(tmdb, kind)] || {})) {
+        if (ep && r.lacks && r.lacks.includes(ep)) { lacking.add(h); if (r.title && nameKey) lackingNames.add(nameKey(r.title)); }
         if ((r.wrong || 0) > (r.ok || 0)) { wrongs.add(h); if (r.title && nameKey) wrongNames.add(nameKey(r.title)); }
         else if ((r.ok || 0) > last[h].fail && !last[h].slow) played.add(h);
     }
-    return { played, failed: bad, failedWhy: why, failedNames: names, wrong: wrongs, wrongNames };
+    return { played, failed: bad, failedWhy: why, failedNames: names, wrong: wrongs, wrongNames, lacking, lackingNames };
 }
 
 // when the release last played for any title (0: never). swarm.js: one that played after it was seen dead isn't
@@ -177,4 +190,4 @@ function lastPlayed(hash) {
     return ok;
 }
 
-module.exports = { watching, sent, paced, failed, wrong, of, lastPlayed, freeze, reload: load };
+module.exports = { watching, sent, paced, failed, wrong, lacks, of, lastPlayed, freeze, reload: load };

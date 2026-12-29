@@ -65,7 +65,7 @@
                 var link = rel && (rel.MagnetUri || rel.Link);
                 if (!link) return;
                 ask(card.id + (target ? ' S' + target.season + 'E' + target.episode : ''), 'link=' + encodeURIComponent(link) +
-                    '&title=' + encodeURIComponent(rel.Title || '') + (target ? '&season=' + target.season + '&episode=' + target.episode : '') +
+                    '&title=' + encodeURIComponent(rel.Title || '') + (target ? '&season=' + target.season + '&episode=' + target.episode + '&tmdb=' + card.id : '') +
                     place + (rubyPlay.audio(card) === 'ja' ? '&lang=ja' : ''), later);
             });
         };

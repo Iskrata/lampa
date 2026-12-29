@@ -221,8 +221,55 @@
     // files: [{ path, length, season, episode }] (Lampa's file list, with what Torserver.parse made of each name)
     function file(files, target) {
         var videos = files.filter(function (f) { return VIDEO.test(f.path || ''); });
-        if (target) return videos.filter(function (f) { return +f.season === target.season && +f.episode === target.episode; })[0] || null;
+        if (target) return videos.filter(function (f) { return +f.season === target.season && +f.episode === target.episode; })[0] ||
+            videos.filter(function (f) { return has(holds(f), target); })[0] || null;   // the second half of S04E16E17
         return videos.sort(function (a, b) { return (b.length || 0) - (a.length || 0); })[0] || null;
+    }
+
+    // the episodes a file holds, by its name: S04E13, S04E16E17, S04E16-E17, S04E16-17, 4x16-17 -> { season, first, last },
+    // null when it doesn't say. Not "S04E13-1080p"
+    function span(name) {
+        var m = /s(\d{1,2})[ ._-]?e(\d{1,3})((?:[ ._]?[-&+]?[ ._]?e\d{1,3}(?!\d))+|-\d{1,3}(?![\dpi]))?/i.exec(name) ||
+            /\b(\d{1,2})x(\d{2,3})(?!\d)(-(?:\d{1,2}x)?\d{2,3}(?![\dpi]))?/i.exec(name);
+        if (!m) return null;
+        var first = +m[2], last = m[3] ? +/\d+$/.exec(m[3])[0] : first;
+        // a bare number a few on is an episode, else part of the title
+        if (last < first || last - first > 3 && !/e/i.test(m[3])) last = first;
+        return { season: +m[1], first: first, last: last };
+    }
+    // ... of a file of Lampa's list, or an item of the player's: what Lampa read from the name (the progress is saved under
+    // that) wins over ours; it reads no episode (0) from S04E16E17
+    function holds(f) {
+        var s = span((f.path || '').split('/').pop()), season = +f.season || 0, ep = +f.episode || 0;
+        if (s && (!ep || s.season === season && s.first === ep)) return s;
+        return ep ? { season: season, first: ep, last: ep } : null;
+    }
+    function has(h, ep) { return !!h && h.season === ep.season && h.first <= ep.episode && ep.episode <= h.last; }
+
+    // What should play after files[at], which Lampa takes from the torrent's files in order of their names: a pack without
+    // an episode went on to the one after it (desktop/README.md "The next episode, not the next file"). eps: the show's
+    // aired episodes in order. -> null: the file after it, as Lampa does; { move: index }: that file; { missing: { season,
+    // episode } }: not among the files. Only when sure: where the names or TMDB's numbers don't say, the files' own order
+    // stays
+    function following(files, at, eps) {
+        var me = files[at] && holds(files[at]), after = files[at + 1];
+        if (!me || !me.season || !after || twice(files, at)) return null;
+        var i = eps.map(function (e) { return e.season + 'x' + e.episode; }).indexOf(me.season + 'x' + me.last), want = i >= 0 && eps[i + 1];
+        if (!want) return null;
+        var next = holds(after);
+        if (has(next, want)) return null;
+        // one number on (a season TMDB counts shorter), or the same episode again (its part 2)
+        if (next && next.season === me.season && next.first <= me.last + 1 && next.last >= me.first) return null;
+        // the nearest such file further on, else before
+        var j = -1;
+        files.forEach(function (f, k) { if (k !== at && has(holds(f), want) && (j < 0 || j < at)) j = k; });
+        if (j >= 0) return { move: j };
+        return next ? { missing: want } : null;
+    }
+    // a file about twice the size of the torrent's others may hold two episodes and name one ("S04E16.Part.1.and.2")
+    function twice(files, at) {
+        var sizes = files.map(function (f) { return +f.length || 0; }).filter(Boolean).sort(function (a, b) { return a - b; });
+        return sizes.length > 3 && files[at].length > sizes[Math.floor(sizes.length / 2)] * 1.7;
     }
 
     // a release's average bitrate in Mbit/s
@@ -286,6 +333,6 @@
     }
 
     window.rubyPick = { ranked: ranked, best: best, resolution: resolution, anime: anime, bitrate: bitrate, describe: describe,
-        english: english, seasons: seasons, episode: episode, file: file, LABEL: LABEL,
+        english: english, seasons: seasons, episode: episode, file: file, span: span, holds: holds, following: following, LABEL: LABEL,
         hashOf: hashOf, key: key, twins: twins, alive: alive };
 })();

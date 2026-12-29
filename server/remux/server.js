@@ -30,7 +30,7 @@
 //   GET /gst/jackett/api/v2.0/indexers/<x>/results?... -> Lampa's own Jackett search, the key added here and
 //                                                     taken out of the answer (pick.js lampaSearch)
 //   POST /gst/pick/failed?hash=&tmdb=&kind=&why=   -> a player gave up on a release: not offered again
-//                                                     (releases.js)
+//                                                     (releases.js); why=lacks&season=&episode=: not for that episode
 //   POST /gst/download, GET /gst/downloads, GET /gst/download/<id>/<name>.mp4, POST /gst/download/<id>/cancel
 //                                                  -> a file made into an MP4 to keep (download.js)
 'use strict';
@@ -266,10 +266,12 @@ function lanRedirect(req, url) {
 function nextEpisode(s, hash, lang) {
     if (draining || !s.whole()) return;
     if (!s.next) s.next = torrserver('/torrents', { action: 'get', hash }).then(t => {
-        const order = e => e.season * 1000 + e.episode;
-        const all = ((t && t.file_stats) || []).map(f => ({ id: f.id, e: warms.episodeOf(f.path.split('/').pop()) })).filter(f => f.e && warms.isVideo(f.id, t));
+        const all = ((t && t.file_stats) || []).map(f => ({ id: f.id, e: warms.span(f.path.split('/').pop()) })).filter(f => f.e && warms.isVideo(f.id, t));
         const me = all.find(f => String(f.id) === String(s.m.index));
-        const next = me && all.filter(f => order(f.e) > order(me.e)).sort((a, b) => order(a.e) - order(b.e))[0];
+        // the episode after it, or the next season's first. A later one isn't next: the player gets the one missing here from
+        // another torrent (desktop/nextpick.js), which this one would only slow down
+        const next = me && (all.find(f => f.e.season === me.e.season && f.e.first === me.e.last + 1) ||
+            !all.some(f => f.e.season === me.e.season && f.e.first > me.e.last) && all.find(f => f.e.season === me.e.season + 1 && f.e.first === 1));
         if (!next) return null;
         console.log(`${hash.slice(0, 8)}:${s.m.index} is all made: the next episode is file ${next.id}`);
         return session(hash, String(next.id), lang);
@@ -293,6 +295,12 @@ async function handle(req, res) {
     if (hash === 'pick' && a === 'failed' && req.method === 'POST') {
         const q = url.searchParams, h = q.get('hash') || '';
         if (!/^[0-9a-f]{40}$/i.test(h) || !/^\d+$/.test(q.get('tmdb') || '')) return send(res, 400, 'hash and tmdb needed');
+        // a pack without the episode opened from it (desktop/play.js)
+        if (q.get('why') === 'lacks') {
+            if (!/^\d+$/.test(q.get('season') || '') || !/^\d+$/.test(q.get('episode') || '')) return send(res, 400, 'season and episode needed');
+            releases.lacks(q.get('tmdb'), h, q.get('season'), q.get('episode'), (q.get('title') || '').slice(0, 300));
+            return send(res, 200, 'ok');
+        }
         releases.failed(h, (q.get('why') || 'failed').slice(0, 20), { tmdb: q.get('tmdb'), kind: q.get('kind') }, (q.get('title') || '').slice(0, 300));
         return send(res, 200, 'ok');
     }

@@ -5,7 +5,7 @@
 //   2. plays the best of them for this screen and connection without asking (the player's Quality menu
 //      switches); nothing found shows a calm message, never Lampa's torrent list
 //   3. opens the chosen release with Lampa's own torrent flow and picks the file itself: the episode asked
-//      for, or the film. Progress, the episode playlist and "next episode" stay Lampa's.
+//      for, or the film. Progress and the episode playlist stay Lampa's (their order: nextpick.js).
 // Also: Play no longer offers trailers (the Trailers button is removed, so Play goes straight here), and
 // clicking an episode plays it (upstream it only toggled "watched"). A series' Play continues where you
 // are (resume.js). Runs everywhere (TV too); Settings → Interface → "Pick torrents for me" turns it off.
@@ -251,7 +251,7 @@
         // (the user's call, 2026-10-20)
         if (download) {
             var res = function (r) { return list.filter(function (x) { return x.res === r; })[0]; };
-            return play(movie, target, (res(1080) || res(720) || list[0]).best, true);
+            return play(movie, target, (res(1080) || res(720) || list[0]).best, true, found.groups);
         }
         var c = autoPick(list, movie, target, mbps, prefer && prefer.res);
         prefer = null;
@@ -367,8 +367,10 @@
         return true;
     }
 
-    function play(movie, target, release, download) {
-        pending = { target: target, files: [], at: Date.now(), movie: movie, download: download };
+    // groups: the releases found, for lacking() (what Play picked from, unless given); lacked: those without the episode
+    function play(movie, target, release, download, groups, lacked) {
+        pending = { target: target, files: [], at: Date.now(), movie: movie, download: download, release: release,
+            groups: groups || rubyPlay.ranked(movie) || {}, lacked: lacked || [] };
         entered = false;
         opened = movie;
         if (rubyFacts.open()) rubyFacts.status('Connecting…'); else rubyFacts.start('Connecting…', movie);
@@ -426,12 +428,36 @@
             // by now the player (or Lampa's preload screen) covers the list; if playback never starts
             // (preload cancelled), the list must not stay invisible
             setTimeout(done, 1500);
-        } else {
-            Lampa.Noty.show('Episode not found in this release: pick it from the list');
-            rubyFacts.stop();
-            done();
-        }
+        } else return lacking(pending);
         pending = null;
+    }
+
+    // The release opened hasn't got the file to play: Desperate Housewives' "S04" pack has no S4E14 (2026-12-29), and Play
+    // ended in Lampa's list of its files. The server remembers it for that episode, on every device, and the next release
+    // found is opened: of the same resolution, then smaller, then larger ones
+    var LACK_TRIES = 5;
+    function lacking(p) {
+        var res = rubyPick.resolution(p.release.Title || p.release.title || ''), key = function (r) { return rubyPick.hashOf(r) || rubyPick.key(r.Title); };
+        var hash = p.files[0] && p.files[0].element.torrent_hash || rubyPick.hashOf(p.release), list = [];
+        var name = p.target ? 'S' + p.target.season + ' E' + p.target.episode : 'it';
+        pending = null;
+        console.log('Ruby play', name, 'isn\'t in', p.release.Title || p.release.title);
+        // only when the names in it say which episodes it has
+        if (p.target && hash && p.movie.id && p.files.some(function (f) { return +f.element.season === p.target.season && +f.element.episode > 0; }))
+            fetch(Lampa.Torserver.url() + '/gst/pick/failed?why=lacks&hash=' + hash + '&tmdb=' + p.movie.id + '&kind=tv&season=' + p.target.season + '&episode=' + p.target.episode +
+                '&title=' + encodeURIComponent(p.release.Title || p.release.title || ''), { method: 'POST' }).catch(function () {});
+        var lacked = p.lacked.concat(key(p.release));
+        var sizes = Object.keys(p.groups).map(Number).sort(function (a, b) { return (a > res) - (b > res) || (a > res ? a - b : b - a); });
+        sizes.forEach(function (k) { list = list.concat(p.groups[k].filter(function (r) { return lacked.indexOf(key(r)) < 0; })); });
+        var next = lacked.length < LACK_TRIES && list[0];
+        // out through the list's own Back (it closes Lampa's torrent screen and drops the torrent)
+        if (Lampa.Controller.enabled().name === 'modal') Lampa.Controller.back();
+        setTimeout(function () {
+            done();
+            if (!next) return unavailable(p.movie, Lampa.Controller.enabled().name, 'There\'s no copy with ' + name + ' in it yet. Try again in a few days.');
+            if (current && current.movie.id === p.movie.id) current.res = rubyPick.resolution(next.Title || '') || current.res;
+            play(p.movie, p.target, next, p.download, p.groups, lacked);
+        }, 300);
     }
 
     // The facts stay until the picture moves (Lampa's player shows only a spinner until then). A video that

@@ -293,10 +293,11 @@ async function choose(results, { t0, kind, tmdb, target, movie, lang }) {
     const searched = Date.now(), links = await resolveLinks(found, movie, target), hashed = Date.now();
     const known = rules.twins(found);
     const alive = rules.alive(found, await swarms.report(known.hashes), known), scraped = Date.now();
-    const mem = releases.of(tmdb, kind, rules.key), id = r => rules.hashOf(r);
+    const mem = releases.of(tmdb, kind, rules.key, target), id = r => rules.hashOf(r);
     // a release still without a hash (its link not resolved in time) is matched by name
     // and one seen to be another film of this name (sameFilm) is left out for this title
-    const wrong = r => id(r) ? mem.wrong.has(id(r)) : mem.wrongNames.has(rules.key(r.Title));
+    // or without the episode asked for (releases.lacks)
+    const wrong = r => id(r) ? mem.wrong.has(id(r)) || mem.lacking.has(id(r)) : mem.wrongNames.has(rules.key(r.Title)) || mem.lackingNames.has(rules.key(r.Title));
     const failed = r => id(r) ? mem.failed.has(id(r)) : mem.failedNames.has(rules.key(r.Title));
     const usable = alive.filter(r => !wrong(r) && !failed(r));
     const audio = rules.anime(movie) ? (lang === 'ja' ? 'ja' : 'en') : null;

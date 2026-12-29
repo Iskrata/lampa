@@ -1,5 +1,5 @@
 // Warming a file up before anyone plays it (README "Warming up"):
-//   GET /gst/warm?link=<magnet or this service's /gst/link>[&season=&episode=][&at=|&pct=][&secs=][&lang=ja][&title=]
+//   GET /gst/warm?link=<magnet or this service's /gst/link>[&season=&episode=][&at=|&pct=][&secs=][&lang=ja][&title=][&tmdb=]
 //   GET /gst/warm?link=...&like=<hash>:<file>   (the same episode as that file of another torrent, by its name: a player
 //                                                switching releases, desktop/swap.js)
 //   GET /gst/warm?hash=<hash>&index=<file>&now=1...   (the start a player waits for, desktop/compat.js: never 'busy')
@@ -25,6 +25,8 @@ const cfg = require('./config');
 const { post: torrserver, keep } = require('./torrserver');
 const align = require('./align');
 const swarm = require('./swarm');
+const releases = require('./releases');
+const { rules } = require('./pick');
 
 // WARM_S: the torrent comes back to Play closed (TorrServer's 30 s idle timeout) and finding peers again took 41 s
 // for the first segment past the warm ones (Breaking Bad S2E3, 2026-10-26, README "Warming up"): 30 s made playback
@@ -35,15 +37,19 @@ const running = new Set(), warmed = new Map();   // "<hash>:<file>:<lang>:<seg>"
 const sec = ms => (ms / 1000).toFixed(1) + ' s';
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
-// S02E10, 2x10
+// S02E10, 2x10, S02E10E11: desktop/pick.js span, the same as in the browser -> { season, first, last }
+const span = p => rules.span(p);
 function episodeOf(p) {
-    const m = /s(\d{1,2})[ ._-]?e(\d{1,3})/i.exec(p) || /\b(\d{1,2})x(\d{2,3})\b/i.exec(p);
-    return m ? { season: +m[1], episode: +m[2] } : null;
+    const e = span(p);
+    return e ? { season: e.season, episode: e.first } : null;
 }
 // the file Play would start (desktop/pick.js file): the episode asked for, else the largest video
 function pickFile(files, season, episode) {
     const videos = files.filter(f => VIDEO.test(f.path || ''));
-    if (season) return videos.find(f => { const e = episodeOf(f.path.split('/').pop()); return e && e.season === season && e.episode === episode; });
+    if (season) {
+        const at = videos.map(f => ({ f, e: span(f.path.split('/').pop()) })).filter(x => x.e && x.e.season === season);
+        return (at.find(x => x.e.first === episode) || at.find(x => x.e.first <= episode && episode <= x.e.last) || {}).f;
+    }
     return videos.sort((a, b) => (b.length || 0) - (a.length || 0))[0];
 }
 
@@ -107,6 +113,9 @@ async function warm(q, session, left = () => false) {
         const files = await fileList(hash), listed = Date.now();
         if (!index) {
             const f = pickFile(files, season, episode);
+            // a pack whose names say what it has, and not this one: not offered for it again
+            if (!f && season && /^\d+$/.test(q.get('tmdb') || '') && files.some(x => VIDEO.test(x.path || '') && (span(x.path.split('/').pop()) || {}).season === season))
+                releases.lacks(q.get('tmdb'), hash, season, episode, (q.get('title') || '').slice(0, 300));
             if (!f) throw fail(404, season ? `S${season}E${episode} isn't in it` : 'no video in it');
             index = String(f.id);
         }
@@ -177,4 +186,4 @@ async function warm(q, session, left = () => false) {
     }
 }
 
-module.exports = { warm, isVideo, episodeOf, pickFile };
+module.exports = { warm, isVideo, episodeOf, span, pickFile };

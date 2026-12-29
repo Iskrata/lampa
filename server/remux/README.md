@@ -28,7 +28,7 @@ transcoding", storage key `torrserver_gts`), so Lampa itself is unchanged. Serve
 | `GET /gst/<hash>/<file>.<lang>/<track>.m3u8`, `<track>-<n>.vtt` | subtitles: `sub<k>` the file's own (k: its place among them, English first), `os<lang>` from OpenSubtitles, `mt<lang>` translated from the English |
 | `GET /gst/<hash>/heartbeat` | TorrServer's stats for the player's info panel (`{Torrent, Readers, Pieces}`) |
 | `GET /gst/pick?tmdb=<id>&kind=movie\|tv[&season=&episode=][&lang=ja]` | the releases to play, ranked: `{ audio, choices: [{ res, label, releases }], found, took }` ("Picking a release" below) |
-| `POST /gst/pick/failed?hash=&tmdb=&kind=&why=[&title=]` | a player gave up on a release (no peers, too slow, no video): not offered for 6 h, too slow again and again for longer (no video: never) (by hash; by `title` where a listing's hash isn't known) |
+| `POST /gst/pick/failed?hash=&tmdb=&kind=&why=[&title=]` | a player gave up on a release (no peers, too slow, no video): not offered for 6 h, too slow again and again for longer (no video: never) (by hash; by `title` where a listing's hash isn't known). `why=lacks&season=&episode=`: a pack without that episode, not offered for it again |
 | `GET /gst/link?u=<Jackett .torrent link without its key>` | that link fetched from Jackett with the key, for TorrServer |
 | `GET /gst/jackett/api/v2.0/indexers/<x>/results?...` | Lampa's own Jackett search, with the key added here and removed from the answer (every download link becomes a `/gst/link` one); other Jackett paths 404 |
 | `GET /gst/remove?hash=<hash>` | stop ffmpeg, and drop the torrent from TorrServer (kept while a download reads it). Since 2026-12-18 the session and its segments stay (a reopen plays what was made and warmed; they had been deleted, so Harry Potter 2160p remade segments 127-141 after each close that evening), until 2 h unused. Before: the session's folder went 3 s later, unless a new session took it over (a player reopened within those 3 s: 2026-11-04 21:00, S3E4 on an iPhone reopened 2 s after a close and every seg8 got 500 ENOENT). A request that got the session before the close (a master still probing) starts no ffmpeg run and gets "closed" (the dev server on 2026-11-05: a master that ended 20 s after its close wrote into the deleted folder). Checked in Node with a stand-in media object |
@@ -414,7 +414,7 @@ release switching (`like=`) gave the same results as the version before. **Not t
 ## Making the rest ahead (`session.js`)
 
 While someone watches, the rest of the file is made ahead, at most `FAR_BYTES` (8 GB: an episode, most of a film), then
-the torrent's next episode (`server.js` `nextEpisode`), so a thin torrent's good minutes carry it over its bad ones
+the torrent's next episode (`server.js` `nextEpisode`; only the one right after it, or the next season's first), so a thin torrent's good minutes carry it over its bad ones
 (the user's call, 2026-12-20; before, 30 segments, about 3-5 min). Only 30 segments ahead while the disk has under 25 GB
 free or a player of another torrent waits for data. A run that reaches video made before stops, and one starts at the
 next gap (`fill`), so a seek back doesn't read it all again. Segments go 2 h after the last use, as before. Translated
@@ -727,6 +727,10 @@ browser no longer needs Jackett's key. `GET /gst/pick?tmdb=&kind=[&season=&episo
      64 of 82 picks for those seasons still began with one: 120 s without a long wait made them "played" again.
      Replayed on that month's log (which lacks the requests given up on) the rule marks 98dbecc5 on 11-27 and 363e31e3
      on 12-05, nothing else. The rest as above: offered when nothing else is left, and as an `upgrade`.
+   - **Lacks** (since 2026-12-29, `releases.lacks`): a pack without one of its episodes isn't offered for that episode again, on any
+     device, also when nothing else is left. Told by `/gst/warm` (404 "isn't in it") and by a player
+     (`/gst/pick/failed?why=lacks&season=&episode=`), only when the pack's file names give that season's episodes. Desperate
+     Housewives' S04 SiGMA pack (363e31e3) has no S4E14 and was offered first for it.
 6. **The answer:** each resolution's releases, best first, at most 10, one listing per torrent (several
    indexers list the same one). `upgrade`: up to 3 per resolution that failed lately, which a player only moves up
    to after measuring them keep up (desktop/upgrade.js), never starts with or switches down to. Each is what Lampa's torrent flow reads (`Title`, `Size`, `Seeders`,

@@ -41,7 +41,7 @@ see "Touch devices and phones".
 | `play.js` | Play without a torrent list or a question: picks the release for this screen and connection, and the file; episodes play on click |
 | `startat.js` | Continue's stream starts at the saved time: no segment 0 first ("Starting where you left off") |
 | `download.js` | `rubyDownload`: Download on title pages, a film or episode made into an MP4 to keep, for watching offline |
-| `nextpick.js` | the next episode from another torrent, found and warmed while this one plays ("The next episode in another torrent") |
+| `nextpick.js` | the next episode from another torrent, found and warmed while this one plays ("The next episode in another torrent"); keeps Next from skipping one the torrent hasn't got ("The next episode, not the next file") |
 | `swarm.js` | real seeder counts in every torrent list, dead releases left out; switches to the next release of the same resolution when the playing one stops sending or is too slow ("Dead swarms") |
 | `player.js` | the player's labelled Subtitles button, the Quality menu and an AirPlay button |
 | `iosplayer.js` | on iPhones, inside iOS's own full-screen player: "Skip intro" and "Next episode in 7" as a line in the picture, and its 10 s forward button skips the intro or starts the next episode ("Skip intro and Next episode on iPhones and while AirPlaying") |
@@ -376,7 +376,7 @@ episode.
    removed with the question).
 5. **Open** the release with Lampa's own flow (`Lampa.Torrent.start`) and, when Lampa's file list comes up
    (`torrent_file` events), start the right file: the episode by season/episode, or a film's largest video
-   file. The list is hidden meanwhile. Resume, the episode playlist and "next episode" stay Lampa's.
+   file. The list is hidden meanwhile. Resume and the episode playlist stay Lampa's, "next episode" too but for its order (`nextpick.js`).
    When the player closes, Lampa brings its file list back (its `Player.callback` toggles the list's window);
    for a file Play entered itself, the list closes through its own Back instead, ending on the title page
    ("some weird drawer" after backing out of an episode, 2026-11-18).
@@ -644,6 +644,30 @@ played 1.3 s later, progress under each episode's own key, back to E15; a releas
 The stream's address also carries `who=`, a random id per tab (`play.js` `who()`, kept in `sessionStorage`), and closing a film
 (`Lampa.Torserver.drop`) sends it too: the remux keeps two devices on one film apart by it (server/remux/README.md "Two devices on
 one film").
+
+### The next episode, not the next file
+
+Lampa's Next takes the torrent's next file. On 2026-12-29 it went from Desperate Housewives S4E13 to S4E15: the S04 SiGMA pack
+(`363e31e3`) has 16 of the season's 17 episodes, no S4E14 (its file list on the home server; the remux log: "the next episode is
+file 14", which is `S04E15`). Since then `nextpick.js` `order()` checks the list each time the player gets it, against TMDB's aired
+episodes (`rubyPick.following`, pick.js):
+- **Elsewhere in the list** (extras between two seasons, a second copy of a season): it is put next.
+- **Not in the torrent:** what follows is held back, so Next, the countdown and the end of the episode can't skip ahead. It is found
+  as above and joins the list, and what was held back follows it. If the episode ends first, a note says it is being readied and it
+  starts then (at a season pack's end too). Found nowhere: nothing starts, and a note names it and the episode to go on with.
+- **Only when sure.** The files' own order stays when a name gives no episode, when TMDB numbers the season another way or lists no such
+  episode, after a file that holds two (`S04E16E17`, `S04E16-17`, or 1.7 times the usual size), for a plain TorrServer (nothing to
+  open another torrent with) and with "Pick torrents for me" off (only the first point applies in those two).
+
+**Play had the same hole:** `/gst/pick` offers a pack by its name, so S4E14 got the same pack first, and Play ended in Lampa's list of
+its files. Now `play.js` `lacking()` opens the next release found (5 at most, then "There's no copy with S4 E14 in it yet"), and the
+server remembers which episodes a pack hasn't got (server/remux/README.md "Picking a release", Lacks).
+
+Checked 2026-12-29, muted, through a local remux with two episodes hidden from real packs. Chrome 159, The Rookie S01 (`dfee4915`,
+E5 hidden): E4 → E5 from another release, 33 s to find → E6 from the pack again; Play on E5 itself; closing the player ends on the
+title page; no copy anywhere: the note at the end of E4, the message after Play. The Mac's WebKit, Desperate Housewives S01
+(`a0191e41`): the episode ended before a search, E5 started by itself about a second later, then E6. The list check over ruby's 10
+series packs (318 steps): none reordered. Not checked: iOS's own player, AirPlay, a TV, a download of a missing episode.
 
 ## Picture sizes
 
