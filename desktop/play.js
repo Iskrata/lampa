@@ -439,9 +439,9 @@
     function lacking(p) {
         var res = rubyPick.resolution(p.release.Title || p.release.title || ''), key = function (r) { return rubyPick.hashOf(r) || rubyPick.key(r.Title); };
         var hash = p.files[0] && p.files[0].element.torrent_hash || rubyPick.hashOf(p.release), list = [];
-        var name = p.target ? 'S' + p.target.season + ' E' + p.target.episode : 'it';
+        var name = p.target ? 'S' + p.target.season + ' E' + p.target.episode : '';
         pending = null;
-        console.log('Ruby play', name, 'isn\'t in', p.release.Title || p.release.title);
+        console.log('Ruby play', name || 'a video', 'isn\'t in', p.release.Title || p.release.title);
         // only when the names in it say which episodes it has
         if (p.target && hash && p.movie.id && p.files.some(function (f) { return +f.element.season === p.target.season && +f.element.episode > 0; }))
             fetch(Lampa.Torserver.url() + '/gst/pick/failed?why=lacks&hash=' + hash + '&tmdb=' + p.movie.id + '&kind=tv&season=' + p.target.season + '&episode=' + p.target.episode +
@@ -454,7 +454,7 @@
         if (Lampa.Controller.enabled().name === 'modal') Lampa.Controller.back();
         setTimeout(function () {
             done();
-            if (!next) return unavailable(p.movie, Lampa.Controller.enabled().name, 'There\'s no copy with ' + name + ' in it yet. Try again in a few days.');
+            if (!next) return unavailable(p.movie, Lampa.Controller.enabled().name, (name ? 'There\'s no copy with ' + name + ' in it yet.' : 'None of the copies found has a video in it.') + ' Try again in a few days.');
             if (current && current.movie.id === p.movie.id) current.res = rubyPick.resolution(next.Title || '') || current.res;
             play(p.movie, p.target, next, p.download, p.groups, lacked);
         }, 300);
