@@ -943,7 +943,15 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
   fit moves lines too. A new player (a master request) starts afresh with the best lines known. Not kept: an answer with
   no lines, or with some still to come (ffmpeg not past it, not translated yet). When the captions are already on disk
   (a resume), the first answer waits up to 4 s for the download, so it isn't captions first.
-- With no captions to line up with, a hash match is used as it is, and otherwise the best guess as it is. That
+- **No English in the file, but another language's lines** (2026-12-29, `session.js` `stepRef`): those are in step with
+  the video, so OpenSubtitles' English is lined up with them by timing ("Lined up by timing" below), and Bulgarian or
+  Russian from OpenSubtitles too, not with the English download as it came. From 20 lines, every 10 more until the first
+  fit, then every 40. Desperate Housewives S4E14 (OKKO WEB-DL, `0bca0e21:14`, Russian inside, 25 fps): the English pick
+  is timed for 23.976 fps and was shown as it was, 20 s late at 8 min, 100 s at the end ("the subs are off"). Measured
+  2026-12-29 on 795 of its 803 lines, against the median shift of the matched line patterns within a minute: median error
+  50.5 s before, 0.06 s after, worst 0.40 s. The first fit came at 35 Russian lines (2 min of the episode); segments
+  answered before it keep the lines as downloaded (up to about 6 s late there).
+- With no lines in the file to line up with, a hash match is used as it is, and otherwise the best guess as it is. That
   guess is often far off: another release's timing ("Subtitle files in the torrent" below: 108 s by 40 min).
   Lining it up with the speech in the audio instead was tried on 2026-10-24 and doesn't work with a loudness
   detector ("Lining up with the audio" below).
@@ -1020,7 +1028,7 @@ Picking, on top of the rules above:
 **Lined up by timing** (`alignTiming`, 2026-10-19). Words can't be matched across languages, but the
 lines' starts can: where people talk and pause is the same in any translation. The reference is English in
 step with the video: the download lined up by words, else the file's own English, else the English download as
-it is. Each line's start and those of its 8 neighbours on each side form a pattern; a pair (download time ->
+it is; in a file with no English but another language's lines, those. Each line's start and those of its 8 neighbours on each side form a pattern; a pair (download time ->
 video time) is a line whose pattern lands on reference starts (within 0.3 s) for at least 9 of its 16
 neighbours at one shift, and at least 3 fewer at any other. Shifts tried: the most common differences of
 starts around that line (6 peaks of a 0.2 s histogram, up to 15 min either way), each at the speeds a release
@@ -1030,6 +1038,11 @@ followed from anchor to anchor. From 20 English lines, again every 40 more (abou
 - **Between two runs** (an edit: a shift jump of more than 1.5 s) a line now takes the nearer run's shift
   instead of sliding from one to the other over the gap (that put lines up to 38 s off below). This applies to
   the English word fit too; its numbers above were measured before.
+- **An edit is a jump beyond the speed** (2026-12-29). The jump was measured on the plain time difference, which at
+  23.976/25 moves 1.5 s in 37 s by itself: any longer pause between two anchors looked like an edit, the run after it was
+  dropped (`unexplained`: the same shift explains its lines), and the lines in the gap were up to 6 s off (S4E14, 15 to
+  20 min). Old and new code on the 9 pairs of downloads kept on ruby, each against all of the English and its first 300
+  lines: 12 of 18 identical, the other 6 the same speed and shift with the same share of lines on an English one.
 - **No fit** when fewer than 20 % of the download's lines that land among the reference's (within 10 s of one)
   are paired. With 200+ English lines (about 10 min) read and no fit, it isn't this video: the track shows no
   lines (log: "not this video") and the next download is tried (above); with fewer, as it is until the next try.

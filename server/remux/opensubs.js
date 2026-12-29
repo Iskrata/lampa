@@ -378,7 +378,7 @@ function timingPairs(cues, ref, speed) {
 // Both times move forward: the longest such chain. Drops chance matches of a common phrase ("you and me"),
 // above all from the part of the download past the captions read so far (S1E14 at 19 min: a line from
 // 27:49 matched one at 18:25).
-function chain(pairs) {
+function chain(pairs, rate) {
     const out = pairs.slice().sort((x, y) => x.a - y.a);
     const tails = [], prev = new Array(out.length);
     out.forEach((p, i) => {
@@ -390,14 +390,17 @@ function chain(pairs) {
     const ch = [];
     for (let i = tails.length ? tails[tails.length - 1] : -1; i >= 0; i = prev[i]) ch.unshift(out[i]);
     // An edit is a jump between two long runs; a chance match is a run of one or two
-    return [].concat(...runs(ch).filter(r => r.length >= 3));
+    return [].concat(...runs(ch, rate).filter(r => r.length >= 3));
 }
 
-// consecutive anchors whose shift changes by at most 1.5 s
-function runs(pts) {
+// consecutive anchors whose shift changes by at most 1.5 s, beyond what the speed (`rate`, where it is known) explains:
+// at 23.976/25 the plain difference b - a moves 1.5 s in 37 s, so any longer pause between two anchors looked like an
+// edit (Desperate Housewives S4E14, 2026-12-29), and unexplained() then dropped the run after it: the same shift
+// going on explains its lines
+function runs(pts, rate = 1) {
     const out = [];
     pts.forEach((p, i) => {
-        if (i && Math.abs((p.b - p.a) - (pts[i - 1].b - pts[i - 1].a)) <= 1.5) out[out.length - 1].push(p);
+        if (i && Math.abs((p.b - p.a * rate) - (pts[i - 1].b - pts[i - 1].a * rate)) <= 1.5) out[out.length - 1].push(p);
         else out.push([p]);
     });
     return out;
@@ -412,7 +415,7 @@ function runs(pts) {
 // reference starts it claims (EXPLAIN s from its near end) have a line within 0.5 s at the last good run's shift.
 const EXPLAIN = 30;
 function unexplained(pts, rate, cues, starts) {
-    const rs = runs(pts);
+    const rs = runs(pts, rate);
     if (rs.length < 2) return pts;
     const lines = cues.map(c => c.start).sort((x, y) => x - y);
     const good = (from, to, p) => {
@@ -451,7 +454,9 @@ function follow(cues, pts, lag, rate) {
         const p = pts[lo], q = pts[hi], f = q.a > p.a ? (t - p.a) / (q.a - p.a) : 0;
         // between two runs (an edit, chain()): the nearer one's shift. The cut is at one moment, and sliding
         // from one shift to the other over the gap put the lines in it up to 38 s off (BG TELESYNC, 2026-10-19)
-        if (Math.abs((q.b - q.a) - (p.b - p.a)) > 1.5) return t + (f < 0.5 ? p.b - p.a : q.b - q.a);
+        // (at the release's speed where it is known: at speed 1, lines in a gap of S4E14's were up to 6 s off)
+        const k = rate || 1;
+        if (Math.abs((q.b - q.a * k) - (p.b - p.a * k)) > 1.5) return f < 0.5 ? p.b + (t - p.a) * k : q.b + (t - q.a) * k;
         return p.b + (q.b - p.b) * f;
     };
     const out = cues.map(c => ({ start: map(c.start) - lag, end: map(c.end) - lag, text: c.text }))
@@ -466,7 +471,8 @@ function align(cues, ref) {
     return follow(cues, chain(wordPairs(cues, ref)), CAPTION_LAG);
 }
 
-// Another language onto the reference (the file's own English, or English already lined up) by timing, at the
+// Another language onto the reference (the file's own English, or English already lined up; for a file without English,
+// its own lines in another language: session.js stepRef) by timing, at the
 // frame-rate change a release is most commonly converted by that gives the most anchors. A fit pairs at least
 // MIN_SHARE of the download's lines that land among the reference lines read so far: lining up Nolan's "The Odyssey"
 // with The Asylum's film of the same name (2026-10-19) paired 1-2 % of them by chance (16-22 anchors), real fits
@@ -479,7 +485,7 @@ function alignTiming(cues, ref, lag = 0) {
     const starts = ref.map(c => c.start).sort((x, y) => x - y);
     const among = t => { const j = lowerBound(starts, t - 10); return j < starts.length && starts[j] <= t + 10; };
     let pts = [], rate = 1;
-    for (const s of SPEEDS) { const p = unexplained(chain(timingPairs(cues, ref, s)), s, cues, starts); if (p.length > pts.length) { pts = p; rate = s; } }
+    for (const s of SPEEDS) { const p = unexplained(chain(timingPairs(cues, ref, s), s), s, cues, starts); if (p.length > pts.length) { pts = p; rate = s; } }
     const r = follow(cues, pts, lag, rate);
     const span = r.cues ? r.cues.filter(c => among(c.start)).length : 0;
     if (r.cues && pts.length >= MIN_SHARE * span) return r;
@@ -487,7 +493,7 @@ function alignTiming(cues, ref, lag = 0) {
     if (w.lines >= COARSE_LINES && w.share >= COARSE_SHARE) {
         const at = t => t * w.speed + w.shift - lag;
         return { anchors: pts.length, speed: w.speed, from: w.shift - lag, to: w.shift - lag, share: w.share,
-            cues: cues.map(c => ({ start: at(c.start), end: at(c.end), text: c.text })).filter(c => c.end > 0) };
+            cues: cues.map(c => ({ start: at(c.start), end: at(c.end), text: c.text })).filter(c => c.end > 0), map: at };
     }
     return { anchors: pts.length, cues: null, misfit: ref.length >= MIN_REF };
 }

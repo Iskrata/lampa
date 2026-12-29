@@ -255,6 +255,9 @@ class Session {
         this.pumping = {};
         // subtitle 0 is English when the file has English ones (media.js puts them first)
         this.english = !!media.subs.length && media.subs[0].lang === 'en';
+        // no English in the file: its own lines in another language (a forced track has too few), in step with the
+        // video, are what OpenSubtitles' are lined up with (fit, osCues)
+        this.other = this.english ? -1 : media.subs.findIndex(s => !(s.disposition && s.disposition.forced) && !/forced/i.test((s.tags && s.tags.title) || ''));
         this.fitted = -40;   // caption lines at the last fit (the first at 20)
         this.checked = false;
         fs.mkdirSync(dir, { recursive: true });
@@ -714,6 +717,7 @@ class Session {
             all = k === 0 && this.english && this.better ? this.better : [...this.cues[k].values()];
         } else if (id === 'osen') {
             await this.fetched;
+            this.fit();   // (more of the file's own lines may have been read since)
             all = this.better || [];
         } else if (/^mt/.test(id)) {
             all = await this.mtCues(id.slice(2), from, to);
@@ -743,10 +747,9 @@ class Session {
     }
 
     // Its lines on the video's timing. Made from the same release as the English download, they follow the
-    // English (fit's map); otherwise they are lined up by timing with the English in step with the video
-    // (opensubs.js alignTiming): the download lined up, else the file's own, else the download as it is. From
-    // 20 English lines, again every 40 more, like fit(). No fit yet: as they are; none with plenty of English to
-    // go by (another film or cut under the same title): no lines, they would be wrong all along.
+    // English (fit's map); otherwise they are lined up by timing with the lines in step with the video
+    // (stepRef, opensubs.js alignTiming). From 20 of those lines, again every 40 more. No fit yet: as they are; none with
+    // plenty of lines to go by (another film or cut under the same title): no lines, they would be wrong all along.
     async osCues(lang) {
         const pick = await this.picks[lang], tag = `${this.m.hash.slice(0, 8)}:${this.m.index}`;
         if (!pick) return [];
@@ -770,15 +773,15 @@ class Session {
         if (!got) return [];
         const same = map && this.ext && String(this.ext.release).toLowerCase() === String(got.release).toLowerCase();
         if (same) return cues.map(c => ({ start: map(c.start), end: map(c.end), text: c.text })).filter(c => c.end > c.start);
-        const ref = this.englishRef();
+        const ref = this.stepRef();
         const fit = this.osFit[lang] || (this.osFit[lang] = { lines: -40, cues });
         if (ref.length >= 20 && ref.length >= fit.lines + 40) {
             fit.lines = ref.length;
             // the file's own TV captions come up late (fit())
             const a = opensubs.alignTiming(cues, ref, !this.better && shouty.has(this.m.hash) ? opensubs.CAPTION_LAG : 0);
-            console.log(`${tag} ${lang} "${got.release}" against ${ref.length} English lines by timing: ${a.anchors} anchors` +
+            console.log(`${tag} ${lang} "${got.release}" against ${ref.length} ${ref.lang} lines by timing: ${a.anchors} anchors` +
                 (a.cues ? `, speed ${a.speed.toFixed(4)}, shift ${a.from.toFixed(1)} -> ${a.to.toFixed(1)} s` +
-                    (a.share ? ` (one for the whole film: ${(a.share * 100).toFixed(0)} % of lines on an English one)` : '') : a.misfit ? ', not this video: no lines' : ', no fit yet, as it is'));
+                    (a.share ? ` (one for the whole film: ${(a.share * 100).toFixed(0)} % of lines on one of them)` : '') : a.misfit ? ', not this video: no lines' : ', no fit yet, as it is'));
             if (a.cues) fit.cues = a.cues;
             else if (a.misfit) { fit.cues = []; this.nextPick(lang, got); }
         }
@@ -789,6 +792,21 @@ class Session {
     englishRef() {
         if (this.english) this.readCues(0);
         return this.better || (this.english ? [...this.cues[0].values()].sort((a, b) => a.start - b.start) : []);
+    }
+
+    // the file's own lines in another language, when it has no English
+    otherRef() {
+        if (this.other < 0) return [];
+        this.readCues(this.other);
+        return [...this.cues[this.other].values()].sort((a, b) => a.start - b.start);
+    }
+
+    // The lines in step with the video that a download is lined up with by timing (`lang`: which, for the log). In a
+    // file without English, its own in another language: the English download is only in step once lined up with those
+    // itself (fit), unless it was made for this very file
+    stepRef() {
+        const other = this.other >= 0 && !(this.ext && this.ext.match);
+        return Object.assign(other ? this.otherRef() : this.englishRef().slice(), { lang: other ? this.m.subs[this.other].lang : 'en' });
     }
 
     // A translated track (translate.js): the English lines with a translation. A segment (from-to) waits up to
@@ -878,13 +896,23 @@ class Session {
 
     // The download onto the file's own captions' timing by their words (opensubs.js align): from 20 caption
     // lines, again every 40 more, so later edits in the release are followed as the captions come in.
-    // No captions in the file: a download for this very file (hash match) as it is, else the best guess.
+    // No English in the file: a download for this very file (hash match) as it is; else lined up by timing with the
+    // file's own lines in another language (from 20, every 10 more until the first fit: S4E14's came at 35, 2 min of
+    // the episode); with none of those, or no fit, the best guess as it is.
     fit() {
         const ext = this.ext, tag = `${this.m.hash.slice(0, 8)}:${this.m.index}`;
         if (!ext || !ext.cues.length) return;
         if (!this.english) {
             if (!this.better) console.log(`${tag} subtitles from OpenSubtitles: "${ext.release}"${ext.match ? ' (made for this file)' : ''}`);
-            this.better = ext.cues;
+            this.better = this.better || ext.cues;
+            if (ext.match || this.other < 0) return;
+            const ref = this.stepRef();
+            if (ref.length < 20 || ref.length < this.fitted + (this.fitMap ? 40 : 10)) return;
+            this.fitted = ref.length;
+            const a = opensubs.alignTiming(ext.cues, ref);
+            console.log(`${tag} en "${ext.release}" against ${ref.length} ${ref.lang} lines by timing: ${a.anchors} anchors` +
+                (a.cues ? `, speed ${a.speed.toFixed(4)}, shift ${a.from.toFixed(1)} -> ${a.to.toFixed(1)} s` : ', no fit, left as it was'));
+            if (a.cues) { this.better = a.cues; this.fitMap = a.map; }
             return;
         }
         const ref = [...this.cues[0].values()];
