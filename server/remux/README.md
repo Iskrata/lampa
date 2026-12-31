@@ -961,6 +961,9 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
   0.52. Against the speech at 31-33 min (whisper, first words of a line): yesterday's lines 99-105 s
   late, ION10 lined up -2.0..+2.4 s (33 lines), BNVST -0.56..+0.40 s (39 lines). `LOOSE` rests on this one episode;
   a different translation of a film often scores 0.1-0.4 as well, so it can cost 2 downloads for nothing.
+  Opened for the first time the lines come in as it plays: S4E15 played so (stand-in downloads) changes to BNVST at 220
+  Russian lines, 12.8 min, with no line doubled or lost there. At 200 lines the close ones score 0.36-0.59 per line (three
+  pairs of S4E15/16), ION10 0.11; at 100 one of them was at 0.19, so not sooner.
 - **In place of TV captions the score can't tell a loose download** (2026-12-31, not solved). S4E15's AMZN copy
   (`363e31e3:14`) against the speech in a few minutes of it: its own captions are over 0.5 s off on 34 % of lines, and ION10, made from the same
   captions, copies that (42 %; 9 % over 1 s) and scores best against them (0.27 per line). BNVST scores 0.10 and is the
