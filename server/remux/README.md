@@ -1092,11 +1092,15 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
   | DVD (S4E15), HDTV (S4E13), line by line | 44 % / 12 % | 36 % / 8 % |
   | **the same, middle shift** | **5 % / 0 %** | **5 % / 1 %** |
 
-  Through the service on ruby, the lines a player is given the first time: S4E15 2 % / 0 % (59 lines), S4E13 3 % / 0 % (61, 7-11 min).
+  Through the service on ruby, the lines a player is given: S4E15 2 % / 0 % (59 lines), S4E13 3 % / 0 % (61, 7-11 min),
+  with the captions already on disk. Opened cold (live, S4E15 from 13 min) the first 21 lines are the file's captions, until 20 of them are read
+  and the download is there: 14 % / 5 % with those counted, 2 % / 0 % for the next player.
   Each download against the speech with only its own shift taken out says the same of S2E10, S2E11, S2E13 and S3E20:
   ION10 and KONTRAST 18-39 % over 0.5 s, the DVD ones 3-18 %. Not measured in other shows. The timing score can't choose here: it is highest for
-  the download made from the captions. Where a whole stretch of the captions is off, so is what is lined up with them (S1E18,
-  `a0191e41:18`: at least 0.6 s early at 7-11 min).
+  the download made from the captions. Where a whole stretch of the
+  captions is off, so is what is lined up with them.
+  (Measuring this: an `.srt` cut out with ffmpeg `-ss` is shifted when a line crosses the cut. S1E18's two samples were 2.43 s
+  apart on the same captions, and it was left out; S4E13's match the service's own times.)
 - With no lines in the file to line up with, a hash match is used as it is, and otherwise the best guess as it is. That
   guess is often far off: another release's timing ("Subtitle files in the torrent" below: 108 s by 40 min).
   Lining it up with the speech in the audio instead was tried on 2026-10-24 and doesn't work with a loudness
