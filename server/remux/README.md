@@ -11,7 +11,8 @@ starts in Safari: Lampa's player just spins. This service repackages what TorrSe
   ("Subtitles from OpenSubtitles" below); Bulgarian that neither has is translated from the English by an
   OpenAI model ("Translated subtitles" below). A "forced" track (only the lines for speech in another
   language) is left out where the language has a full one: TYSON S01 (TBK) lists English Forced, English,
-  English SDH, and the player showed the Forced one, empty (2026-10-20).
+  English SDH, and the player showed the Forced one, empty (2026-10-20). A track of signs and songs only never counts,
+  and an anime's lines are cleaned first ("Lines out of an ASS track" below).
 
 Safari plays it natively (so AirPlay works), Chrome plays it through Lampa's hls.js, and seeking works
 everywhere.
@@ -23,7 +24,7 @@ transcoding", storage key `torrserver_gts`), so Lampa itself is unchanged. Serve
 | request | answer |
 |---|---|
 | `GET /gst/echo` | JSON. Lampa checks it before using `/gst/` (app.min.js `gstCheck`, it parses JSON) |
-| `GET /gst/<hash>/master.m3u8?index=<file>[&lang=ja][&tmdb=<id>&kind=tv\|movie]` | HLS master: one video+audio stream (English audio, or the `lang` asked for: `ja`), English/Bulgarian/Russian subtitle tracks (`NAME` English/Bulgarian/Russian, `LANGUAGE` en/bg/ru), English on by default when the audio isn't English |
+| `GET /gst/<hash>/master.m3u8?index=<file>[&lang=ja][&tmdb=<id>&kind=tv\|movie[&strict=1]]` | HLS master: one video+audio stream (English audio, or the `lang` asked for: `ja`; "Which audio plays" below. `strict`: 409 for a file with only foreign dubs), English/Bulgarian/Russian subtitle tracks (`NAME` English/Bulgarian/Russian, `LANGUAGE` en/bg/ru), English on by default when the audio isn't English |
 | `GET /gst/<hash>/<file>.<lang>/video.m3u8`, `init.mp4`, `seg<n>.m4s` | the stream |
 | `GET /gst/<hash>/<file>.<lang>/<track>.m3u8`, `<track>-<n>.vtt` | subtitles: `sub<k>` the file's own (k: its place among them, English first), `os<lang>` from OpenSubtitles, `mt<lang>` translated from the English |
 | `GET /gst/<hash>/heartbeat` | TorrServer's stats for the player's info panel (`{Torrent, Readers, Pieces}`) |
@@ -33,9 +34,8 @@ transcoding", storage key `torrserver_gts`), so Lampa itself is unchanged. Serve
 | `GET /gst/jackett/api/v2.0/indexers/<x>/results?...` | Lampa's own Jackett search, with the key added here and removed from the answer (every download link becomes a `/gst/link` one); other Jackett paths 404 |
 | `GET /gst/remove?hash=<hash>` | stop ffmpeg, and drop the torrent from TorrServer (kept while a download reads it). Since 2026-12-18 the session and its segments stay (a reopen plays what was made and warmed; they had been deleted, so Harry Potter 2160p remade segments 127-141 after each close that evening), until 2 h unused. Before: the session's folder went 3 s later, unless a new session took it over (a player reopened within those 3 s: 2026-11-04 21:00, S3E4 on an iPhone reopened 2 s after a close and every seg8 got 500 ENOENT). A request that got the session before the close (a master still probing) starts no ffmpeg run and gets "closed" (the dev server on 2026-11-05: a master that ended 20 s after its close wrote into the deleted folder). Checked in Node with a stand-in media object |
 | `GET /gst/src/<hash>/<file>[?rec=1]` | the file's bytes (HTTP ranges) for ffmpeg and ffprobe on this machine, not through Caddy (below, "Opening a file again") |
-| `GET /gst/src/<hash>/<file>[?rec=1]` | the file's bytes (HTTP ranges) for ffmpeg and ffprobe on this machine; not through Caddy (below, "Opening a file again") |
-| `POST /gst/download` `{hash, index, lang, tmdb, kind, season, episode, name}` | start a download (below); the job |
-| `GET /gst/downloads` | every job: `{id, state, progress, size, subs, url, …}`, state `queued` / `fetching` / `subtitles` / `finishing` / `ready` / `failed` |
+| `POST /gst/download` `{tmdb, kind, season, episode, lang, name}` | start a download (below); the job. With `{hash, index}` too: that file first. 503: no Jackett key here and no hash |
+| `GET /gst/downloads` | every job: `{id, state, progress, left, size, res, audio, subs, error, expires, url, …}`, state `queued` / `finding` / `fetching` / `subtitles` / `finishing` / `ready` / `failed`; `left`: seconds to go |
 | `GET /gst/download/<id>/<name>.mp4` | the finished file, with byte ranges, as an attachment named `<name>.mp4` |
 | `POST /gst/download/<id>/cancel` | stop it, or delete the file |
 
@@ -246,6 +246,7 @@ The waiting segment 27 was handed on. Caddy answered the player's retry with it 
 | `torrserver.js` | what the service asks TorrServer besides the stream (a torrent's files, drop) |
 | `shelf.js` | what stays on disk of a file nobody plays any more ("Kept for the next time") |
 | `source.js` | the file's bytes for ffmpeg and ffprobe (`/gst/src/`), from disk where an earlier open read them (below, "Opening a file again") |
+| `tidy.js` | subtitle lines made readable (below, "Lines out of an ASS track") |
 | `pick.js` / `releases.js` | which release to play (`/gst/pick`), and what played or failed (below, "Picking a release") |
 
 **Segments are cut at keyframes, planned before anything plays.** A seekable playlist has to list every
@@ -661,10 +662,28 @@ is decided here, so every device, the TV included, gets the same releases in the
 browser no longer needs Jackett's key. `GET /gst/pick?tmdb=&kind=[&season=&episode=][&lang=ja]`:
 
 1. **The title** from TMDB (`tv/<id>` or `movie/<id>`, cached 6 h): names, dates, runtimes, seasons, genres.
-2. **The search** Lampa's own parser makes (app.min.js `jackett()` with `parse_lang` "df"): the original
-   title, `Category[]` 2000 (films) or 5000 (TV), plus 5070 for anime. Jackett ignores the other parameters
-   Lampa sends (`title`, `year`, `genres`), so the results are the same. Cached 10 minutes, so the player's
-   Quality menu and the next episode don't search again.
+2. **The search**, `Category[]` 2000 (films) or 5000 (TV), plus 5070 for anime, by each of the title's names
+   (`rubyPick.queries`, since 2026-12-31): the original one, the English one, and for anime its Latin-letter Japanese
+   one ("Koe no Katachi"). Cached 10 minutes, so the player's Quality menu and the next episode don't search again.
+   Until then only the original title, as Lampa's own parser does, so a foreign film was looked for in its own
+   script, where few releases are. Copies to play in 4K/1080p/720p, old and new code over the same Jackett answers for
+   31 titles (2026-12-31):
+
+   | title | old | new |
+   |---|---|---|
+   | A Silent Voice | 0/1/1 | 0/36/4 |
+   | Amélie | 0/6/2 | 0/10/3 |
+   | Parasite | 6/15/1 | 8/22/2 |
+   | Spirited Away | 0/1/0 | 1/32/7 |
+   | Your Name | 4/7/1 | 8/41/3 |
+   | Demon Slayer: Infinity Castle | 0/0/0 | 1/67/7 |
+   | Attack on Titan S1E1 | 0/1/0 | 0/24/1 |
+   | Squid Game S1E1 | 1/2/1 | 1/5/1 |
+   | Money Heist S1E1 | 0/3/1 | 0/6/3 |
+   | One Piece S1E1 (the anime) | 0/2/1, all the 2023 live action | 0/4/1, the anime |
+
+   The English titles among them (Avatar, Inception, Dark, The Boys, …) kept the same copies. What the new rules drop was
+   read one by one: Italian or French dubs with English subtitles, and that live action.
    **Each indexer is asked on its own** (since 2026-12-20, `jackettSearch`), and the pick takes what came within 6 s
    (`INDEXER_WAIT_MS`). A slower indexer runs on, at most 60 s, and is in the next pick; the log says
    `without limetorrents (no answer yet)`, then `indexer limetorrents: 38 results … in 26.2 s`. The pick waits longer
@@ -731,6 +750,9 @@ browser no longer needs Jackett's key. `GET /gst/pick?tmdb=&kind=[&season=&episo
      device, also when nothing else is left. Told by `/gst/warm` (404 "isn't in it") and by a player
      (`/gst/pick/failed?why=lacks&season=&episode=`), only when the pack's file names give that season's episodes. Desperate
      Housewives' S04 SiGMA pack (363e31e3) has no S4E14 and was offered first for it.
+   - **Audio** (since 2026-12-31, `releases.heard`): the languages of a release's audio tracks, once a file of it was opened. One
+     with only dubs in other languages is never offered for that title again; an anime copy without English (or without
+     Japanese, when that is asked for) only when nothing else is left. The names say it only sometimes: "Which audio plays".
 6. **The answer:** each resolution's releases, best first, at most 10, one listing per torrent (several
    indexers list the same one). `upgrade`: up to 3 per resolution that failed lately, which a player only moves up
    to after measuring them keep up (desktop/upgrade.js), never starts with or switches down to. Each is what Lampa's torrent flow reads (`Title`, `Size`, `Seeders`,
@@ -738,6 +760,23 @@ browser no longer needs Jackett's key. `GET /gst/pick?tmdb=&kind=[&season=&episo
    (`jackett_apikey=`), so they are handed out as `http://127.0.0.1:<port>/gst/link?u=<the link without
    the key>`. TorrServer, on the same machine, fetches that, and this service fetches Jackett's link with
    the key and passes on the file or the redirect to a magnet. It only fetches links under `JACKETT_URL`.
+
+### Which audio plays (`media.js` `pickAudio`)
+
+The language asked for, else English, else the title's own language (TMDB), else an untagged track, else the file's
+default. Commentary and audio description only when there is nothing else.
+
+Until 2026-12-31 it was the language asked for, else the default track. On 2026-12-27 16:24 UTC a download of A Silent
+Voice came in German: the release (`21a440ce`, "A Silent Voice The Movie 2016 1080p CR WEB-DL AAC2 0 H 264-OldT") has German,
+Spanish, Spanish, French, Italian and Japanese audio, every track flagged default, and no English. The first was German.
+Played two hours later it was German too. It was the only 1080p copy the search by the Japanese title had found (step 2
+above). Now:
+- that file plays in Japanese with English subtitles, and a copy with English is preferred to it (step 5, "Audio");
+- a file with only foreign dubs, when Play chose it (`strict=1`, from desktop/play.js), is refused: `409 no English audio:
+  this file has de, es, it, fr`, and the player opens the next release. One picked by hand in Lampa's list plays;
+- a warm-up says which title it is for (`tmdb`, `kind`), as the choice depends on it. A session opened without is looked at
+  again once the title is known, and a track that is neither the one asked for nor English has its own cache folder
+  (`<hash>-<file>-<lang>-a<track>`), so segments of two tracks never mix.
 
 ### Another film of the same name
 
@@ -813,31 +852,68 @@ the phone keeps and plays without Lampa, in Files or the TV app. Chosen over two
 - **Offline inside Lampa** (a service worker storing the HLS segments): Safari's storage limits and its
   eviction of a site's data after 7 days unused, for multi-GB films.
 
-**A job, three steps:**
-1. **Pass 1:** one ffmpeg run reads the whole file from TorrServer (`media.ffmpegArgs` with `file:`). Video
-   copied (`hvc1` tag for HEVC), audio as for streaming, the file's own subtitles as WebVTT.
-2. **Subtitles:** a `Session` reads those (one run from 0, `delay` 0: pass 1's output is already on its own
-   timing). It makes the tracks exactly as for the player: OpenSubtitles searched, fitted, TV captions
-   replaced. Tracks with no cue that fits this video are left out.
-3. **Pass 2:** a second ffmpeg run on local disk puts them in as `mov_text`, tagged `eng`/`bul`/`rus`, and
-   moves the index to the front (`+faststart`). English is on by default when the audio isn't English, as
-   in the player.
+Rebuilt 2026-12-31, after a film came in German ("Which audio plays" above): English as in Play, several audio and
+subtitle tracks inside, and a job that finds its way past bad copies, slow ones and restarts.
+
+**0. The copy** (`candidates`, `look`): the releases Play would get (`pick.js`), 1080p first, else 720p, else 4K. Films over
+8 GB come after the others of their resolution: they are for a phone, over its connection. Each is opened before it is
+taken, and the next one is tried when it:
+- has nobody sending it (45 s), no video, or not that episode; is another film (`sameFilm`); is in a format nothing plays;
+- has only foreign dubs. An anime copy without English, or video iPhones don't play (AV1, VP9, 10-bit H.264), is set aside
+  for when there is no better one. A foreign film in its own language with English subtitles is right as it is;
+- crawls: after 90 s, over an hour to go. After three of those the quickest one is taken;
+- sends nothing for 3 minutes, or can't be made into an MP4.
+What it learns goes into the release memory, so Play knows it too.
+
+**1. The file**, copied to disk (`raw-…`) by one reader, while ffmpeg follows right behind it (`source.js` `arrives`: it reads
+`/gst/src/` as always, which serves what is on disk and waits at its edge). Video copied (`hvc1` tag for HEVC). Audio, as AAC:
+the track that would play first, then English, the title's own language, Bulgarian and Russian, one of each. The
+file's own subtitles as WebVTT.
+The sound is what takes the time once the torrent is fast: A Silent Voice came in 106 s and its two 5.1 tracks ran at about 5
+times its length, so downloads use ffmpeg's `fast` AAC coder: 2 min of one track in 3.0 s against 6.8, and closer to the
+original (`asdr` per channel 24.6 23.8 25.8 26.4 27.4 dB against 20.9 19.9 25.0 24.8 25.8; ruby, 2026-12-31).
+**2. Subtitles:** a `Session` reads those (one run from 0, `delay` 0: they are already on the video's timing). It makes the
+tracks exactly as for the player: OpenSubtitles searched, fitted, TV captions replaced. Tracks with no cue that fits this
+video are left out. One per language: an iPhone's menu shows only the language. Ones for the hard of hearing only when
+there is no other.
+**3. The MP4:** a second ffmpeg run on local disk puts them in as `mov_text`, tagged `eng`/`bul`/`rus`. English is on by
+default when the audio isn't English. No `+faststart` any more: it wrote the whole file a second time, for a file that is
+saved before it is played.
 
 **State and limits:**
-- **On disk:** each job is `<REMUX_DOWNLOADS>/<id>.json` plus `<id>/film.mp4`, so finished files survive a
-  restart. An unfinished job starts over after one: a deploy that restarts the service costs it the time
-  so far.
+- **A job is a title** (`m378064-en`, `t693-1x4-en`), shared by everyone using the server: whoever asks for the same film or
+  episode in the same audio gets the one job.
+- **On disk:** `<REMUX_DOWNLOADS>/<id>.json` plus a folder of its own. After a restart or a deploy an unfinished job goes on with
+  the bytes it has (the last 4 MB are read again); ffmpeg starts over on them, from disk. Until the new process has
+  taken over, `GET /gst/downloads` answers from the files.
 - **Two at a time:** each holds a torrent (up to 1 GB of TorrServer's RAM) and shares the download speed
   with people watching. Others wait (`queued`).
-- **Disk:** refused when the free space minus what unfinished jobs will still write (2.1 × their file
-  size, pass 1 plus pass 2's copy) would fall under 20 GB.
-- **Expiry:** a ready file is deleted after 3 days, a failed job after 1. A job whose ffmpeg reads nothing
-  for 10 minutes fails: "The torrent stopped downloading".
-- **Sharing:** jobs are shared by everyone using the server; the same file and audio language is one job.
-- **The torrent:** Lampa drops the torrent when its file list or player closes (`/gst/remove`). The service
-  keeps it while a download reads it, and drops it when the job ends unless a player is using it.
+- **People watching go first:** while a player waits for data (`swarm.othersWait`) a download stops reading, up to 60 s at a time.
+- **Disk:** a copy is refused when the free space minus what unfinished jobs will still write (3.1 × their file
+  size: the file, pass 1, pass 2) would fall under 20 GB.
+- **Expiry:** a ready file is deleted after 3 days, but not within 12 h of someone saving it; a failed job after 1 day.
+- **Saving** goes on where it broke off: byte ranges with `ETag` and `If-Range`.
+- **What went wrong** is said in a sentence a person understands; ffmpeg's and TorrServer's words are in the log
+  (`download m378064-en: "…" left: its audio is only de, es, it, fr`).
+- **The torrent:** kept in TorrServer while a download reads it, dropped after, unless a player is using it.
 
-**Measured** (2026-10-20):
+**One reader, not several** (measured on ruby 2026-12-31, the same torrent read by one connection and by four at different places,
+each twice): Sintel 19.5 and 15.8 MB/s with one, 18.2 and 17.4 with four; Tears of Steel 25.0 and 10.5 against 16.0 and 17.7. The
+swarm sets the speed.
+
+**Checked on ruby** (2026-12-31, from the button's request to the file, a test copy of the service beside the live one):
+
+| | copy taken | size | time | audio | subtitles |
+|---|---|---|---|---|---|
+| A Silent Voice | [Judas] BD HEVC, dual audio | 2.6 GB | 5 min 20 s | English, Japanese | English, Bulgarian, Russian |
+| Frieren S1E1 | EMBER BDRip x265, from a season pack | 0.7 GB | 1 min 52 s | English, Japanese | English, Bulgarian (translated), Russian |
+| Night of the Living Dead | YTS BRRip | 1.6 GB | 3 min 2 s | English | English, Russian |
+
+The German copy of A Silent Voice was opened too and set aside. AVFoundation reads the tracks as in the table. With a stand-in TorrServer
+on the Mac: a connection cut at 45 %, a handover at 41 % and a `kill -9` at 71 % each went on from there, and the video in the
+result was the source's bit for bit (`streamhash`).
+
+**Measured** (2026-10-20, before the rebuild):
 - **On ruby** (i7-4790, SSD), Big Buck Bunny 1080p H.264, 276 MB, already in TorrServer: pass 1 took
   17.5 s (about 16 MB/s), pass 2 0.5 s. So pass 1 is bound by how fast the torrent downloads (a 1080p
   WEB-DL of 7.7 GB at the 1.7–4.8 MB/s seen for a 4K release would take 30–75 min). Pass 2 is a local
@@ -849,6 +925,29 @@ the phone keeps and plays without Lampa, in Files or the TV app. Chosen over two
 - **In the iOS 27 simulator:** Safari asked "Do you want to download …?" and saved it as `Test Film
   (2026).mp4` in Files → Downloads, and it played from there. The subtitle menu couldn't be read: the Mac
   was overloaded (load 140) and the simulator too slow. Check it on a real iPhone.
+
+## Lines out of an ASS track (`tidy.js`)
+
+Since 2026-12-31. Anime releases draw with their subtitles, and ffmpeg's WebVTT keeps all of it as text: a sign as a line per
+video frame, a song as a line per syllable, drawings as coordinates, and the subtitlers' notes in braces. The player showed
+that, and a download had it. Seen in two releases that day:
+
+| | lines from ffmpeg | shown now |
+|---|---|---|
+| A Silent Voice, [Judas], English | 8119 | 1864 |
+| Frieren S1E1, EMBER, "Dialogue", first 7 min 30 s | 8045 | 289 |
+
+`tidy` takes out what is in braces (outside ASS only styling: an `.srt` may say "{music}"), drawings (`m 0 0 l 2 0 …`), lines
+under 0.2 s, and single words when four or more are on at once (a song in pieces); the same text again within 0.1 s is one line.
+The lines it dropped were read one by one in both: no spoken one among them, but
+a few on-screen texts drawn word by word went with the songs ("Suimon Municipal Hospital", a phone message). 12-26 ms for the 8119, done again only when more were read.
+
+**Signs and songs** (`media.js` `signs`): a track of only those ("Signs & Songs", "English [Signs/Songs]") is left out. Frieren's comes
+first and is flagged default, so it was "English", its Bulgarian was translated from it, and the Russian was lined up with it: 16
+lines on one, against 264 of 290 with the dialogue.
+
+**One line at a time, in a download** (`single`): an MP4's subtitle track shows one at a time, and ffmpeg gives a line that starts
+with another no time at all (4409 of Frieren's 4921). Those on together are written as one, over each other.
 
 ## Subtitles from OpenSubtitles (`opensubs.js`)
 

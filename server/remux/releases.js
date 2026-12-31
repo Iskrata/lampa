@@ -9,6 +9,7 @@
 // resolution for that title. Kept across restarts in REMUX_RELEASES:
 //   { "<m|t><tmdb>": { "<hash>": { ok: time, fail: time, wrong: time, why, title, slow: times, slowAt: time } } }
 //   * lacks: episodes it hasn't got, though its name says so ("S04" without S4E14): not offered for those (["4x14"])
+//   * audio: the languages of its audio tracks (["de", "es"]), once a file of it was opened: heard()
 //   * slow: it kept a player waiting (paced() below, or the player's own report): out for SLOW_KEEP_MS, longer each
 //     time, and not "played first" again until CLEAN_S of it played without a freeze
 'use strict';
@@ -116,6 +117,17 @@ function paced(hash, file, segment, seconds, t0, served, who = '') {
     }
 }
 
+// the languages of its audio tracks, once one of its files was opened (media.js audioLangs, for pick.js speaks): the names
+// say it only sometimes. Of all its files opened: an extra in a pack may have less
+function heard(tmdb, kind, hash, langs) {
+    if (!tmdb || !langs || !langs.length) return;
+    const key = titleKey(tmdb, kind), t = titles[key] = titles[key] || {}, h = hash.toLowerCase(), r = t[h] = t[h] || {};
+    const all = [...new Set((r.audio || []).concat(langs))];
+    if (r.audio && r.audio.length === all.length) return;
+    r.audio = all;
+    save();
+}
+
 // title: { tmdb, kind } when the caller knows it (a player's report), else the title this hash was seen with
 function failed(hash, why, title, name) {
     hash = hash.toLowerCase();
@@ -156,15 +168,17 @@ function lacks(tmdb, hash, season, episode, name) {
 // { played: Set, failed: Set, wrong: Set } of hashes: played for this title, failed for any within its reason's
 // FAIL_KEEP_MS; whichever happened last counts.
 // wrong: another film for this title. failedNames / wrongNames: those release names through nameKey, for a
-// release whose hash isn't known (pick.js). lacking / lackingNames: without the episode asked for (target)
+// release whose hash isn't known (pick.js). lacking / lackingNames: without the episode asked for (target).
+// audio: Map hash -> languages (heard)
 function of(tmdb, kind, nameKey, target) {
-    const last = {}, now = Date.now();   // hash -> { ok, fail, why, title } latest across titles
+    const last = {}, now = Date.now(), audio = new Map();   // hash -> { ok, fail, why, title } latest across titles
     for (const t of Object.values(titles)) for (const [h, r] of Object.entries(t)) {
         const l = last[h] = last[h] || { ok: 0, fail: 0 };
         l.ok = Math.max(l.ok, r.ok || 0);
         if ((r.fail || 0) > l.fail) l.fail = r.fail, l.why = r.why;
         if (r.title) l.title = r.title;
         if ((r.slowAt || 0) > (l.slowAt || 0)) l.slowAt = r.slowAt, l.slow = r.slow;
+        if (r.audio) audio.set(h, [...new Set((audio.get(h) || []).concat(r.audio))]);
     }
     const played = new Set(), bad = new Set(), names = new Set(), why = new Map();
     for (const [h, l] of Object.entries(last)) {
@@ -178,7 +192,7 @@ function of(tmdb, kind, nameKey, target) {
         if ((r.wrong || 0) > (r.ok || 0)) { wrongs.add(h); if (r.title && nameKey) wrongNames.add(nameKey(r.title)); }
         else if ((r.ok || 0) > last[h].fail && !last[h].slow) played.add(h);
     }
-    return { played, failed: bad, failedWhy: why, failedNames: names, wrong: wrongs, wrongNames, lacking, lackingNames };
+    return { played, failed: bad, failedWhy: why, failedNames: names, wrong: wrongs, wrongNames, lacking, lackingNames, audio };
 }
 
 // when the release last played for any title (0: never). swarm.js: one that played after it was seen dead isn't
@@ -190,4 +204,10 @@ function lastPlayed(hash) {
     return ok;
 }
 
-module.exports = { watching, sent, paced, failed, wrong, lacks, of, lastPlayed, freeze, reload: load };
+// the title this process last saw the torrent opened for: { tmdb, kind }, or null
+function titleOf(hash) {
+    const s = seen.get(hash.toLowerCase());
+    return s && s.title ? { tmdb: s.title.slice(1), kind: s.title[0] === 'm' ? 'movie' : 'tv' } : null;
+}
+
+module.exports = { titleOf, heard, watching, sent, paced, failed, wrong, lacks, of, lastPlayed, freeze, reload: load };

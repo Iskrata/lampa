@@ -85,8 +85,9 @@ function record(f, a, chunks) {
     save(f);
 }
 
-// TorrServer's stream from `a` (to `z` inclusive, or the end): { res, size }
-function upstream(hash, index, a, z) {
+// TorrServer's stream from `a` (to `z` inclusive, or the end): { res, size }; asked(req): the request, to end it before it is
+// answered (download.js)
+function upstream(hash, index, a, z, asked) {
     const u = `${cfg.torrserver}/stream/file?link=${encodeURIComponent(hash)}&index=${encodeURIComponent(index)}&play`;
     return new Promise((resolve, reject) => {
         const req = http.get(u, { headers: { Range: `bytes=${a}-${z == null ? '' : z}` } }, res => {
@@ -97,6 +98,7 @@ function upstream(hash, index, a, z) {
             resolve({ res, size, req });
         });
         req.on('error', reject);
+        if (asked) asked(req);
     });
 }
 
@@ -114,6 +116,12 @@ function pump(from, res, onData) {
     });
 }
 
+// A file a download is writing to disk from its start on (download.js): "<hash>-<file>" -> { file, have: bytes there,
+// more(n): resolves once it has n bytes, or is no longer listed here }. Its ffmpeg reads right behind it through handle().
+// NEAR: a read this little ahead of it waits for it instead of asking TorrServer for the same bytes
+const arriving = new Map(), NEAR = 64 << 20, STEP = 1 << 20;
+function arrives(hash, index, d) { if (d) arriving.set(key(hash, index), d); else arriving.delete(key(hash, index)); }
+
 // GET /gst/src/<hash>/<file>: the bytes asked for, kept ones from disk and the rest from TorrServer
 async function handle(req, res, hash, index, rec) {
     const f = entry(hash, index);
@@ -130,10 +138,15 @@ async function handle(req, res, hash, index, rec) {
         'Content-Range': `bytes ${a}-${z}/${size}`, 'Content-Length': z - a + 1 });
     f.used = Date.now();
     const t0 = Date.now(), from0 = a;
-    // kept ranges one after another (the Cues element's head and body were read apart: 16 bytes, then the rest)
-    for (let r; !up && a <= z && (r = covering(f, a));) {
-        const end = Math.min(r.b, z + 1);
-        if (!await pump(fs.createReadStream(path.join(f.dir, `${r.a}.bin`), { start: a - r.a, end: end - r.a - 1 }), res)) return;
+    // kept ranges one after another (the Cues element's head and body were read apart: 16 bytes, then the rest), and
+    // what a download has of the file (arriving), waiting for the bytes it is about to have
+    for (let r, d; !up && a <= z;) {
+        let from, end;
+        if ((r = covering(f, a))) { end = Math.min(r.b, z + 1); from = fs.createReadStream(path.join(f.dir, `${r.a}.bin`), { start: a - r.a, end: end - r.a - 1 }); }
+        else if ((d = arriving.get(key(hash, index))) && a < d.have) { end = Math.min(d.have, z + 1); from = fs.createReadStream(d.file, { start: a, end: end - 1 }); }
+        else if (d && a - d.have < NEAR) { await d.more(Math.min(a + STEP, z + 1)); if (res.destroyed) return; continue; }
+        else break;
+        if (!await pump(from, res)) return;
         a = end;
     }
     if (a <= z) {
@@ -196,4 +209,4 @@ function covered(hash, index, a, b) {
 // resume, where ffmpeg seeked to (startup.js)
 function waiting(hash, index) { return entry(hash, index).waiting || null; }
 
-module.exports = { url, probe, handle, covered, headEnd, waiting };
+module.exports = { url, probe, handle, upstream, arrives, covered, headEnd, waiting };

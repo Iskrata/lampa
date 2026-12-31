@@ -65,7 +65,7 @@
                 var link = rel && (rel.MagnetUri || rel.Link);
                 if (!link) return;
                 ask(card.id + (target ? ' S' + target.season + 'E' + target.episode : ''), 'link=' + encodeURIComponent(link) +
-                    '&title=' + encodeURIComponent(rel.Title || '') + (target ? '&season=' + target.season + '&episode=' + target.episode + '&tmdb=' + card.id : '') +
+                    '&title=' + encodeURIComponent(rel.Title || '') + '&tmdb=' + card.id + '&kind=' + (target ? 'tv&season=' + target.season + '&episode=' + target.episode : 'movie') +
                     place + (rubyPlay.audio(card) === 'ja' ? '&lang=ja' : ''), later);
             });
         };
@@ -80,7 +80,7 @@
         var m = u && /\/gst\/([0-9a-f]{40})\/master\.m3u8\?index=(\d+)/i.exec(u);
         // the torrent that is open ends here
         if (!next && window.rubyNextPick) return rubyNextPick.find();
-        if (m) ask(m[1].slice(0, 8) + ':' + m[2], 'hash=' + m[1] + '&index=' + m[2] + (/[?&]lang=ja\b/.test(u) ? '&lang=ja' : ''));
+        if (m) ask(m[1].slice(0, 8) + ':' + m[2], 'hash=' + m[1] + '&index=' + m[2] + (/[?&]lang=ja\b/.test(u) ? '&lang=ja' : '') + (/&tmdb=\d+&kind=\w+/.exec(u) || [''])[0]);
     }
 
     // the title page `card` (or whichever is open), if it is still open and no player is, after DWELL_MS

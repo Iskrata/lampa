@@ -211,6 +211,8 @@
                 if (/the torrent sent too little/.test(res.body || '')) return { unopened: 'slow' };
                 // another film of this name (server/remux/pick.js sameFilm): the next release
                 if (res.status === 409 && /^another film/.test(res.body || '')) return { unopened: 'other' };
+                // only dubs in other languages (server/remux/pick.js audioOf): the next one too
+                if (res.status === 409 && /^no English audio/.test(res.body || '')) return { unopened: 'dubbed' };
                 // no video in the file, or one no browser plays (MPEG-4 of old rips): it never will be, the next release
                 if (/video codec not playable|no video stream/.test(res.body || '')) return { unopened: 'codec' };
                 return { error: 'The server couldn\'t play this file: ' + (res.body || 'error ' + res.status).slice(0, 200) + '. Pick another release.' };
@@ -221,6 +223,7 @@
                     console.log('Ruby compat', 'the server couldn\'t open the file:', o.unopened);
                     if (window.rubySwarm && rubySwarm.unopened(src, o.unopened)) return stopWatching();
                     if (o.unopened === 'other') return fail('Every release found for this title is a different film with the same name.');
+                    if (o.unopened === 'dubbed') return fail('Every release found for this title is dubbed in another language.');
                     if (o.unopened === 'codec') return fail('This title is only there in an old video format that can\'t be played here.');
                     return fail(o.h ? 'The server didn\'t open the file in ' + MASTER_MS / 1000 + ' s: ' + why(o.h, false, false, true) :
                         'The server couldn\'t open the file: the torrent sent too little to read. Pick another release.');
@@ -274,7 +277,7 @@
         var m = /^(.*\/gst\/)([0-9a-f]{40})\/master\.m3u8\?(?:.*&)?index=(\d+)/i.exec(src);
         if (!m) return Promise.resolve(false);
         var q = 'now=1&hash=' + m[2] + '&index=' + m[3] + (c && c.resume ? '&at=' + Math.floor(c.resume) : '') +
-            (/[?&]lang=ja\b/.test(src) ? '&lang=ja' : '');
+            (/[?&]lang=ja\b/.test(src) ? '&lang=ja' : '') + (/&tmdb=\d+&kind=\w+/.exec(src) || [''])[0];
         return fetch(m[1] + 'warm?' + q, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
             console.log('Ruby compat', 'start made:', j ? 'segments ' + j.segments.join('-') : 'no');
             return !!(j && j.segments);

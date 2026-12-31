@@ -6,7 +6,8 @@
 //                                                     default + English/Bulgarian/Russian subtitles, English on by
 //                                                     themselves when the audio isn't English); with
 //                                                     &tmdb=&kind=movie, 409 when the video's length says it is
-//                                                     another film of that name (pick.js sameFilm)
+//                                                     another film of that name (pick.js sameFilm); with &strict=1,
+//                                                     409 when it has only dubs in other languages (pick.js audioOf)
 //   GET /gst/<hash>/<file>.<lang>/video.m3u8, init.mp4, seg<n>.m4s, <track>.m3u8, <track>-<n>.vtt
 //                                                     (track: sub<k> the file's own, os<lang> from OpenSubtitles)
 //   GET /gst/<hash>/<file>.<lang>/<track>.vtt         -> one whole subtitle track, as far as it is known
@@ -68,18 +69,27 @@ for (const k of ['log', 'error']) {
 const sessions = new Map();   // "<hash>:<file>" -> Promise<Session>
 
 function session(hash, index, lang) {
-    const key = `${hash}:${index}:${lang}`;
-    if (!sessions.has(key)) {
-        const p = media.load(hash, index, lang).then(m => {
-            const s = new Session(m, path.join(cacheDir, `${hash}-${index}-${lang}`));
-            console.log(`${hash.slice(0, 8)}:${index} ${m.video.codec_name} ${m.resolution}, audio ${m.audio ? m.audio.codec_name + ' ' + ((m.audio.tags || {}).language || '?') : 'none'}` +
-                `, subtitles ${m.subs.map(x => x.lang).join(' ') || 'none'}, ${m.bounds.length - 1} segments (${m.cuesUsed ? 'keyframes' : 'fixed'})`);
-            return s;
-        });
-        p.catch(e => { console.error(`${key}: ${e.message}`); sessions.delete(key); });
-        sessions.set(key, p);
-    }
-    return sessions.get(key);
+    const key = `${hash}:${index}:${lang}`, had = sessions.get(key);
+    // opened before its title was known (a warm-up that didn't say), with no English in it: which track plays goes by the
+    // title's own language (media.js pickAudio), so it is looked at once more
+    if (had && !(had.guessed && releases.titleOf(hash))) return had;
+    const title = releases.titleOf(hash);
+    const p = (async () => {
+        const old = had && await had.catch(() => null);
+        const m = await media.load(hash, index, lang, title ? await picks.original(title.tmdb, title.kind) : '');
+        if (title) releases.heard(title.tmdb, title.kind, hash, m.langs);
+        p.guessed = m.guessed && !title;
+        if (old && (old.m.audio || {}).index === (m.audio || {}).index) return old;
+        if (old) old.close();
+        // (its own folder: another process may have chosen another track for want of the title, and segments of two don't mix)
+        const s = new Session(m, path.join(cacheDir, `${hash}-${index}-${lang}${m.foreign ? '-a' + m.audio.index : ''}`));
+        console.log(`${hash.slice(0, 8)}:${index} ${m.video.codec_name} ${m.resolution}, audio ${m.audio ? m.audio.codec_name + ' ' + ((m.audio.tags || {}).language || '?') : 'none'}` +
+            `${m.foreign ? ` (it has ${m.langs.join(' ')})` : ''}, subtitles ${m.subs.map(x => x.lang).join(' ') || 'none'}, ${m.bounds.length - 1} segments (${m.cuesUsed ? 'keyframes' : 'fixed'})`);
+        return s;
+    })();
+    p.catch(e => { console.error(`${key}: ${e.message}`); if (sessions.get(key) === p) sessions.delete(key); });
+    sessions.set(key, p);
+    return p;
 }
 
 function forHash(hash) {
@@ -353,6 +363,11 @@ async function handle(req, res) {
         // another film of the same name (pick.js sameFilm): the player switches to the next release (desktop/compat.js)
         const other = await picks.sameFilm(url.searchParams.get('tmdb'), url.searchParams.get('kind'), hash, s.m.duration, s.source && s.source.name);
         if (other) return send(res, 409, `another film: this video is ${other}`);
+        // a copy Play chose (strict: not one picked by hand from Lampa's list) with neither English nor the title's own
+        // language: the next release, too
+        if (url.searchParams.get('strict') === '1' &&
+            await picks.audioOf(url.searchParams.get('tmdb'), url.searchParams.get('kind'), s.m.langs, lang(url.searchParams.get('lang'))) === 'none')
+            return send(res, 409, `no English audio: this file has ${s.m.langs.join(', ')}`);
         // languages the file has no subtitles in wait a little for OpenSubtitles: the master lists them or not
         await Promise.all([s.init(), s.ready()]);   // ready before the player asks for it
         const who = viewer(req, url);
@@ -371,10 +386,10 @@ async function handle(req, res) {
 
     const [file, l, ...more] = (a || '').split('.'), title = more.find(x => /^[mt]\d+$/.test(x));
     const who = (more.map(x => /^v([0-9a-f]{8})$/.exec(x)).find(Boolean) || [])[1] || device(req);
-    const s = await session(hash, file, lang(l));
     const t = /^([mt])(\d+)$/.exec(title || '');
+    if (t) releases.watching(hash, t[2], t[1] === 'm' ? 'movie' : 'tv');
+    const s = await session(hash, file, lang(l));
     if (t) {
-        releases.watching(hash, t[2], t[1] === 'm' ? 'movie' : 'tv');
         await describe(s, hash, t[2], t[1] === 'm' ? 'movie' : 'tv');
     }
     let m;

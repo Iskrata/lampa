@@ -129,17 +129,18 @@ function indexers(key) {
     }).catch(e => { console.error('indexers:', e.message); return ['all']; });
 }
 
-// One search over every indexer (INDEXER_WAIT_MS above) -> { results, late: [indexers not heard from yet],
-// rest(): Promise of the results with those too, complete(): every one answered }. Waits on while nothing at all was found. An indexer that fails
-// only leaves its own results out; all of them failing is an error. The results are shared: copy before changing.
+// One search over every indexer (INDEXER_WAIT_MS above), for each of the queries (the names a title goes by) ->
+// { results, late: [indexers not heard from yet], rest(): Promise of the results with those too, complete(): every one
+// answered }. Waits on while nothing at all was found. An indexer that fails only leaves its own results out; all of them
+// failing is an error. The results are shared: copy before changing.
 const searches = new Map();
-async function jackettSearch(query, cat) {
+async function jackettSearch(queries, cat) {
     const key = jackettKey();
     if (!key) throw Object.assign(new Error('no Jackett key (JACKETT_KEY or JACKETT_CONFIG)'), { status: 503 });
     const ids = await indexers(key), answers = new Map(), errors = [];
+    const wanted = queries.flatMap(query => ids.map(id => ({ id, query, k: [id, query, cat].join('|') })));
     let until = 0;
-    const asks = ids.map(id => {
-        const k = [id, query, cat].join('|');
+    const asks = wanted.map(({ id, query, k }) => {
         const p = cached(searches, k, SEARCH_KEEP_MS, async () => {
             const t0 = Date.now();
             const j = await json(`${cfg.jackett}/api/v2.0/indexers/${encodeURIComponent(id)}/results?apikey=${encodeURIComponent(key)}` +
@@ -151,25 +152,35 @@ async function jackettSearch(query, cat) {
             return list;
         });
         until = Math.max(until, searches.get(k).at + INDEXER_WAIT_MS);
-        return p.then(r => { answers.set(id, r); return r.length; },
-            e => { answers.set(id, []); errors.push(e); console.error(`indexer ${id}: ${e.message}`); return 0; });
+        return p.then(r => { answers.set(k, r); return r.length; },
+            e => { answers.set(k, []); errors.push(e); console.error(`indexer ${id}: ${e.message}`); return 0; });
     });
-    const all = Promise.all(asks), results = () => ids.flatMap(id => answers.get(id) || []);
+    // (a torrent found under two of the names is one result)
+    const results = () => {
+        const seen = new Set();
+        return wanted.flatMap(w => answers.get(w.k) || []).filter(r => {
+            const same = [r.Tracker, r.Title, r.Size, r.InfoHash || r.Guid || r.Link || ''].join('|');
+            return queries.length < 2 || !seen.has(same) && seen.add(same);
+        });
+    };
+    const all = Promise.all(asks);
     let timer;
     await Promise.race([all, new Promise(go => { timer = setTimeout(go, Math.max(0, until - Date.now())); })]);
     clearTimeout(timer);
     if (!results().length) await Promise.race([all, new Promise(go => asks.forEach(p => p.then(n => { if (n) go(); })))]);
-    if (errors.length === ids.length) throw Object.assign(new Error(`Jackett: ${errors[0].message}`), { status: 502 });
-    return { results: results(), late: ids.filter(id => !answers.has(id)), rest: () => all.then(results),
-        complete: () => !errors.length && ids.every(id => answers.has(id) && !answers.get(id).failed) };
+    if (errors.length === wanted.length) throw Object.assign(new Error(`Jackett: ${errors[0].message}`), { status: 502 });
+    return { results: results(), late: [...new Set(wanted.filter(w => !answers.has(w.k)).map(w => w.id))], rest: () => all.then(results),
+        complete: () => !errors.length && wanted.every(w => answers.has(w.k) && !answers.get(w.k).failed) };
 }
 
-// Lampa's own search (app.min.js jackett(), parse_lang "df"): the original title, films or TV, plus anime
+// Films or TV, plus anime, under every name the title goes by (rules.queries). Until 2026-12-31 the original title alone,
+// as Lampa's own search does (app.min.js jackett(), parse_lang "df"): for 映画 聲の形 that found one 1080p release that fit,
+// Crunchyroll's in five languages without English, and it was downloaded in German
 const ANIME_LANGUAGES = ['ja', 'zh'];
 function search(movie, kind) {
-    const query = movie.original_title || movie.original_name || movie.title || movie.name || '';
     const anime = ANIME_LANGUAGES.includes(movie.original_language) && (movie.genres || []).some(g => g.id === 16);
-    return jackettSearch(query, (kind === 'tv' && movie.number_of_seasons > 0 ? '5000' : '2000') + (anime ? ',5070' : ''));
+    // (an array of this realm's: the rules run in a vm)
+    return jackettSearch([...rules.queries(movie)], (kind === 'tv' && movie.number_of_seasons > 0 ? '5000' : '2000') + (anime ? ',5070' : ''));
 }
 
 // a Jackett download link fetched with the key: the .torrent file, or (LimeTorrents, TorrentGalaxyClone) a
@@ -299,19 +310,23 @@ async function choose(results, { t0, kind, tmdb, target, movie, lang }) {
     // or without the episode asked for (releases.lacks)
     const wrong = r => id(r) ? mem.wrong.has(id(r)) || mem.lacking.has(id(r)) : mem.wrongNames.has(rules.key(r.Title)) || mem.lackingNames.has(rules.key(r.Title));
     const failed = r => id(r) ? mem.failed.has(id(r)) : mem.failedNames.has(rules.key(r.Title));
-    const usable = alive.filter(r => !wrong(r) && !failed(r));
     const audio = rules.anime(movie) ? (lang === 'ja' ? 'ja' : 'en') : null;
-    let best = rules.best(usable, movie, target, audio);
+    // its audio, once a file of it was opened (releases.heard): without English or the title's own language it is left out,
+    // and anime without the audio asked for comes only when nothing with it is left
+    const heard = r => speaks(mem.audio.get(id(r)), audio || 'en', movie), dub = r => heard(r) === 'none';
+    const usable = alive.filter(r => !wrong(r) && !failed(r) && !dub(r)), asked = usable.filter(r => !audio || heard(r) !== 'other');
+    let best = rules.best(asked, movie, target, audio);
+    if (!Object.keys(best.groups).length && asked.length < usable.length) best = rules.best(usable, movie, target, audio);
     // every release left failed once: those again rather than nothing. A release called too slow or dead
     // was so at that moment; Desperate Housewives S2's two 1080p packs had played for the title before one
     // slow minute each, and S2E12 was "no good English copy" on 2026-10-27
     const retry = !Object.keys(best.groups).length;
-    if (retry) best = rules.best(alive.filter(r => !wrong(r)), movie, target, audio);
+    if (retry) best = rules.best(alive.filter(r => !wrong(r) && !dub(r)), movie, target, audio);
     // the ones that failed lately, for a player to move up to only once it has measured them keeping up
     // (desktop/upgrade.js): never started with, never switched to after a stall
     // (a swarm's moment: too slow, no peers, dead. Not a fake with no video in it)
     const moment = r => ['slow', 'nopeers', 'dead'].includes(mem.failedWhy.get(id(r)));
-    const lately = retry ? { groups: {} } : rules.best(alive.filter(r => !wrong(r) && failed(r) && moment(r)), movie, target, best.audio);
+    const lately = retry ? { groups: {} } : rules.best(alive.filter(r => !wrong(r) && !dub(r) && failed(r) && moment(r)), movie, target, best.audio);
     // one torrent is listed by several indexers: once is enough (the best-ranked listing)
     const once = list => { const seen = new Set(); return (list || []).filter(r => { const k = id(r) || rules.key(r.Title); return !seen.has(k) && seen.add(k); }); };
     const choices = [2160, 1080, 720].filter(res => best.groups[res] || lately.groups[res]).map(res => {
@@ -322,7 +337,7 @@ async function choose(results, { t0, kind, tmdb, target, movie, lang }) {
     const took = Date.now() - t0;
     console.log(`pick ${kind} ${tmdb}${target ? ` S${target.season}E${target.episode}` : ''}: ${found.length} found ` +
         `(${links.got}/${links.asked} link-only hashed), ` +
-        `${found.length - alive.length} dead, ${alive.length - usable.length} failed or another film before${retry ? ' (offered again: nothing else left)' : ''}, ` +
+        `${found.length - alive.length} dead, ${alive.length - usable.length} failed, another film or without English before${retry ? ' (offered again: nothing else left)' : ''}, ` +
         choices.map(c => `${c.label} ${c.releases.length}${c.releases.length && c.releases[0].played ? ' (played first)' : ''}${c.upgrade.length ? ` (+${c.upgrade.length} to move up to)` : ''}`).join(', ') + ` in ${(took / 1000).toFixed(1)} s ` +
         `(search ${searched - t0} ms, links ${hashed - searched} ms, trackers ${scraped - hashed} ms)`);
     return { audio: best.audio, choices, found: found.length, took };
@@ -344,6 +359,27 @@ async function sameFilm(tmdb, kind, hash, seconds, name) {
     const why = `${Math.round(got)} min, ${movie.title} is ${want} min`;
     releases.wrong(tmdb, 'movie', hash, why, name);
     return why;
+}
+
+// The title's own language (ISO 639-1; TMDB says cn for Cantonese), '' when TMDB doesn't answer
+async function original(tmdb, kind) {
+    try { return own(await details(kind === 'movie' ? 'movie' : 'tv', tmdb)); } catch (e) { return ''; }
+}
+const own = movie => movie.original_language === 'cn' ? 'zh' : movie.original_language || '';
+
+// What a release's audio (media.js audioLangs: ISO 639-1, '' for a track that doesn't say) is worth to someone who asked for
+// `want`: 'wanted' it has it, 'unknown' it may, 'other' English or the title's own language instead, 'none' only dubs in
+// other languages
+function speaks(langs, want, movie) {
+    if (!langs || !langs.length) return 'unknown';
+    if (langs.includes(want)) return 'wanted';
+    if (langs.includes('')) return 'unknown';
+    return langs.includes('en') || langs.includes(own(movie)) ? 'other' : 'none';
+}
+// ... of one title, by its id. 'unknown' when TMDB doesn't answer
+async function audioOf(tmdb, kind, langs, want) {
+    const language = /^\d+$/.test(tmdb || '') ? await original(tmdb, kind) : '';
+    return language ? speaks(langs, want, { original_language: language }) : 'unknown';
 }
 
 // TorrServer fetching a .torrent link handed out by pick(): only ever our Jackett, with the key added
@@ -389,7 +425,7 @@ async function lampaSearch(path, query, res) {
     };
     let a;
     try {
-        if (path.includes('/indexers/all/')) a = clean({ Results: (await jackettSearch(q.get('Query') || '', q.getAll('Category[]').join(','))).results });
+        if (path.includes('/indexers/all/')) a = clean({ Results: (await jackettSearch([q.get('Query') || ''], q.getAll('Category[]').join(','))).results });
         else a = await cached(lampaSearches, asked, SEARCH_KEEP_MS, async () => {
             q.set('apikey', key);
             const r = await fetch(`${cfg.jackett}${path}?${q}`, { signal: AbortSignal.timeout(SEARCH_MS * 2) });
@@ -402,4 +438,4 @@ async function lampaSearch(path, query, res) {
     res.end(a);
 }
 
-module.exports = { pick, home, link, lampaSearch, sameFilm, rules, json };
+module.exports = { configured: () => !!jackettKey(), pick, home, link, lampaSearch, sameFilm, original, audioOf, rules, json };

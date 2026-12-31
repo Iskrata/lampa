@@ -19,10 +19,13 @@ const LANGS = { en: /^(en|eng)$|english/i, ja: /^(ja|jpn)$|japanese/i, bg: /^(bg
     ru: /^(ru|rus)$|russian|русск/i };
 // the subtitle languages offered, in the order the player lists them
 const SUB_LANGS = ['en', 'bg', 'ru'];
-const inLang = (s, lang) => (LANGS[lang] || LANGS.en).test((s.tags && s.tags.language) || '') || (LANGS[lang] || LANGS.en).test((s.tags && s.tags.title) || '');
+const inLang = (s, lang) => !!LANGS[lang] && (LANGS[lang].test((s.tags && s.tags.language) || '') || LANGS[lang].test((s.tags && s.tags.title) || ''));
 const english = s => inLang(s, 'en');
 const subLang = s => SUB_LANGS.find(l => inLang(s, l));
 const forced = s => !!(s.disposition && s.disposition.forced) || /forced/i.test((s.tags && s.tags.title) || '');
+// a track of signs and songs only ("Signs & Songs", "English [Signs/Songs]"): no speech in it. Frieren S1E1's (EMBER) comes
+// first and is flagged default, so it was "English" and the Bulgarian was translated from it (2026-12-31)
+const signs = s => { const t = (s.tags && s.tags.title) || ''; return /\b(signs?|songs?|karaoke|s&s)\b/i.test(t) && !/full|dialog|complete|\bwith\b|\+/i.test(t); };
 const commentary = s => /comment/i.test((s.tags && s.tags.title) || '') || (s.disposition && s.disposition.comment);
 
 function ffprobe(url) {
@@ -35,12 +38,45 @@ function ffprobe(url) {
     });
 }
 
-// the track in the language asked for (English unless the player asks for e.g. Japanese), else the default
-function pickAudio(streams, lang) {
-    const audio = streams.filter(s => s.codec_type === 'audio');
-    const eng = audio.filter(s => inLang(s, lang) && !commentary(s));
-    return eng.find(s => s.disposition && s.disposition.default) || eng[0] ||
-        audio.find(s => s.disposition && s.disposition.default) || audio[0] || null;
+// a track's language as ISO 639-1 ("ger", "deu" and "de" are one), '' when it doesn't say
+const TITLED = { en: LANGS.en, ja: LANGS.ja, bg: LANGS.bg, ru: LANGS.ru };
+function langOf(s) {
+    const tag = ((s.tags && s.tags.language) || '').trim(), title = (s.tags && s.tags.title) || '';
+    const named = Object.keys(TITLED).find(l => TITLED[l].test(title));
+    if (!tag || /^(und|mul|mis|zxx|unk)$/i.test(tag)) return named || '';
+    try { return new Intl.Locale(tag.replace(/_/g, '-')).language || named || ''; } catch (e) { return named || ''; }
+}
+// the picture described for the blind: never what to play first
+const described = s => { const t = (s.tags && s.tags.title) || ''; return !!(s.disposition && s.disposition.visual_impaired) || /descripti(on|ve)/i.test(t) || /\bAD\b/.test(t); };
+const audioTracks = streams => streams.filter(s => s.codec_type === 'audio');
+const audioLangs = streams => [...new Set(audioTracks(streams).filter(s => !commentary(s)).map(langOf))];
+
+// The track in the language asked for (English unless the player asks for e.g. Japanese), else English, else the title's
+// own language, else one that doesn't say its language, else what the file has first. Until 2026-12-31 the file's default
+// track came right after the language asked for: Crunchyroll's A Silent Voice has German, Spanish, French, Italian and
+// Japanese, every one of them marked default, and played and was downloaded in German
+function pickAudio(streams, lang, original) {
+    const audio = audioTracks(streams), clean = audio.filter(s => !commentary(s) && !described(s));
+    const first = list => list.find(s => s.disposition && s.disposition.default) || list[0];
+    for (const l of [lang, 'en', original, '']) {
+        if (l == null) continue;
+        const track = first(clean.filter(s => l ? inLang(s, l) || langOf(s) === l : !langOf(s)));
+        if (track) return track;
+    }
+    return first(clean) || first(audio) || null;
+}
+
+// The tracks a download keeps, the one that plays by itself first: that one, then English, the title's own language and
+// the languages the subtitles come in, one each. Dubs in other languages, comments and descriptions stay out: 100-400 MB
+// each on a phone
+function keepAudio(streams, lang, original) {
+    const main = pickAudio(streams, lang, original), out = main ? [main] : [];
+    for (const l of [lang, 'en', original, ...SUB_LANGS]) {
+        if (!l || out.some(s => langOf(s) === l || inLang(s, l))) continue;
+        const t = pickAudio(streams, l);
+        if (t && (langOf(t) === l || inLang(t, l)) && !out.includes(t)) out.push(t);
+    }
+    return out;
 }
 
 // Subtitle files that come with the torrent (sidecar.js), one per language the file has none inside: a full one
@@ -111,18 +147,23 @@ async function probe(hash, index) {
     return { info, keys, mp4: mp4Index, took: { probe: took.probe, index: mp4Index ? took.mp4 : took.mkv } };
 }
 
-async function load(hash, index, lang) {
+// how a track goes into an MP4: AAC as it is up to 5.1, anything else made into it
+const isAac = s => s.codec_name === 'aac' && (s.channels || 2) <= 6;
+const channelsOf = s => Math.min(s.channels || 2, 6) > 2 ? 6 : 2;
+
+// original: the title's own language when known (pick.js original): plays when there is no track in `lang` or English
+async function load(hash, index, lang, original) {
     const url = source.url(hash, index);
     const { info, keys, mp4: mp4Index, took } = await probe(hash, index);
     const streams = info.streams || [];
     const video = streams.find(s => s.codec_type === 'video' && !(s.disposition && s.disposition.attached_pic));
     if (!video) throw new Error('no video stream');
     if (!PLAYABLE_VIDEO.has(video.codec_name)) throw new Error('video codec not playable in a browser: ' + video.codec_name);
-    const audio = pickAudio(streams, lang);
+    const audio = pickAudio(streams, lang, original), kept = keepAudio(streams, lang, original);
     // English first (subtitle 0 is the one OpenSubtitles' are lined up with), then Bulgarian, Russian.
     // A "forced" track has only the lines for speech in another language: left out where the language has a
     // full one (TYSON S01 by TBK lists English Forced first, and the player showed it: empty, 2026-10-20)
-    const text = streams.filter(s => s.codec_type === 'subtitle' && TEXT_SUBS.has(s.codec_name) && subLang(s))
+    const text = streams.filter(s => s.codec_type === 'subtitle' && TEXT_SUBS.has(s.codec_name) && subLang(s) && !signs(s) && !commentary(s))
         .map(s => Object.assign({ lang: subLang(s) }, s));
     const subs = text.filter(s => !forced(s) || !text.some(f => f.lang === s.lang && !forced(f)))
         .concat(await sidecars(hash, index, text))
@@ -130,8 +171,7 @@ async function load(hash, index, lang) {
     const duration = parseFloat(info.format.duration) || 0;
     if (!duration) throw new Error('unknown duration');
     const bitrate = parseInt(info.format.bit_rate, 10) || 8e6;
-    const aac = !audio || (audio.codec_name === 'aac' && (audio.channels || 2) <= 6);
-    const channels = audio ? Math.min(audio.channels || 2, 6) : 0;
+    const aac = !audio || isAac(audio);
     // ffmpeg seeks 3/23 s before -ss for inputs with B-frames, unless the container seeks by presentation
     // time (MP4 does, Matroska doesn't): its DTS heuristic, fftools/ffmpeg_demux.c. From exactly a keyframe
     // that lands on the one before, so ask for just past it (the next keyframe can't be within 0.011 s).
@@ -153,7 +193,12 @@ async function load(hash, index, lang) {
         // desktop/compat.js plays the media playlist there
         videoRange: { smpte2084: 'PQ', 'arib-std-b67': 'HLG' }[video.color_transfer] || 'SDR',
         audioArgs: !audio ? [] : aac ? ['-c:a', 'copy'] :
-            ['-c:a', 'aac', '-ac', String(channels > 2 ? 6 : 2), '-b:a', channels > 2 ? '384k' : '192k']
+            ['-c:a', 'aac', '-ac', String(channelsOf(audio)), '-b:a', channelsOf(audio) > 2 ? '384k' : '192k'],
+        langs: audioLangs(streams), kept,
+        // the language of each of those; one untagged track is the title's own when that is English (dubs into English say so)
+        spoken: kept.map(s => langOf(s) || (kept.length === 1 && audioTracks(streams).length === 1 && original === 'en' ? 'en' : '')),
+        // the track that plays is neither in `lang` nor English; a guess when the title's own language isn't known
+        foreign: !!audio && !inLang(audio, lang) && !english(audio), guessed: !!audio && !original && !inLang(audio, lang) && !english(audio)
     };
 }
 
@@ -164,15 +209,35 @@ const seekTime = (m, start) => start > 0 ? Math.round((start + m.seekPast) * 100
 // ffmpeg arguments: fragmented MP4 to stdout from segment start, plus one WebVTT file per subtitle.
 // Every output starts at time 0 (the MP4 muxer rebases even with -copyts): session.js moves the fragments
 // to their place in the film, and the subtitle cues by seekTime(). With opts.file: the whole film as one
-// plain MP4 file instead (download.js).
+// plain MP4 file instead (download.js), with every track of m.kept, each saying its language (an iPhone's menu shows it).
+function fileAudio(m) {
+    const a = [];
+    m.kept.forEach((s, k) => {
+        a.push(`-c:a:${k}`, isAac(s) ? 'copy' : 'aac');
+        // the sound is what a download waits for, not the torrent: A Silent Voice came in 106 s, and its two 5.1 tracks ran at 5
+        // times its length on ruby. "fast" takes 3.0 s for 2 min of one, the default 6.8, and is no further from the original
+        // (asdr per channel 24.6 23.8 25.8 26.4 27.4 dB against 20.9 19.9 25.0 24.8 25.8; ruby, 2026-12-31)
+        if (!isAac(s)) a.push(`-aac_coder:a:${k}`, 'fast', `-ac:a:${k}`, String(channelsOf(s)), `-b:a:${k}`, channelsOf(s) > 2 ? '384k' : '192k');
+        const lang = m.spoken[k];
+        if (lang) a.push(`-metadata:s:a:${k}`, `language=${iso3(lang, s)}`);
+        a.push(`-disposition:a:${k}`, k ? '0' : 'default');
+    });
+    return a;
+}
+// MP4 has three-letter language codes: the file's own, or for a two-letter one the usual
+const ISO3 = { en: 'eng', ja: 'jpn', bg: 'bul', ru: 'rus', fr: 'fra', de: 'deu', es: 'spa', it: 'ita', ko: 'kor', zh: 'zho', pt: 'por', da: 'dan',
+    sv: 'swe', no: 'nor', nb: 'nor', fi: 'fin', nl: 'nld', pl: 'pol', tr: 'tur', hi: 'hin', ar: 'ara', he: 'heb', el: 'ell', cs: 'ces', hu: 'hun',
+    ro: 'ron', th: 'tha', uk: 'ukr', sr: 'srp', hr: 'hrv', fa: 'fas', is: 'isl' };
+const iso3 = (lang, s) => ISO3[lang] || (/^[a-z]{3}$/i.test((s.tags && s.tags.language) || '') ? s.tags.language.toLowerCase() : 'und');
+
 function ffmpegArgs(m, start, opts) {
     const a = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-probesize', '20000000', '-analyzeduration', '3000000'];
     if (start > 0) a.push('-ss', seekTime(m, start).toFixed(3));
     a.push('-i', m.url, '-map', `0:${m.video.index}`);
-    if (m.audio) a.push('-map', `0:${m.audio.index}`);
+    for (const s of opts.file ? m.kept : [m.audio].filter(Boolean)) a.push('-map', `0:${s.index}`);
     a.push('-c:v', 'copy');
     if (m.video.codec_name === 'hevc') a.push('-tag:v', 'hvc1');
-    a.push(...m.audioArgs);
+    a.push(...(opts.file ? fileAudio(m) : m.audioArgs));
     if (opts.duration) a.push('-t', String(opts.duration));
     // no chapters/metadata: chapters become an extra track once past the first one, and every run's tracks
     // must match the one init segment
@@ -192,4 +257,4 @@ function ffmpegArgs(m, start, opts) {
 // the WebVTT files ffmpeg writes from segment-run `n` in `dir`: one per subtitle inside the file, null for a sidecar
 const subFiles = (m, dir, n) => m.subs.map((s, k) => s.sidecar == null ? path.join(dir, `sub${k}-${n}.vtt`) : null);
 
-module.exports = { load, ffmpegArgs, seekTime, subFiles, SUB_LANGS };
+module.exports = { load, ffmpegArgs, seekTime, subFiles, pickAudio, keepAudio, audioLangs, langOf, SUB_LANGS };

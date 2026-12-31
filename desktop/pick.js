@@ -42,10 +42,15 @@
 
     // "English" means: no other language named, or a multi-audio release that says it has English.
     // For anime watched in Japanese (audio 'ja'), Japanese releases count too.
+    // Languages named for the subtitles don't count: "ITA AC3 SUB ITA ENG" has Italian audio only.
+    var SUB_NAMES = /\b(?:m?subs?|subbed|subtitles?|esubs?)\b[ :.-]*(?:(?:ita|eng|english|spa|fre|ger|jpn|jap|rus|por|multi)\b[ ,+&-]*)*/ig;
+    var NAMED_SUBS = /\b(?:ita|eng|english|spanish|spa|french|fre|german|ger|multi|multiple)[ .-]*(?:m?subs?|subbed|subtitles?|esubs?)\b/ig;
+    function audioWords(t) { return t.replace(/[._]/g, ' ').replace(NAMED_SUBS, ' ').replace(SUB_NAMES, ' '); }
     function english(t, audio) {
         var w = t.replace(/[._]/g, ' ');
         if (audio === 'ja') w = w.replace(/\b(japanese|jpn|jap)\b/ig, '');
         if (!NOT_ENGLISH.test(w)) return true;
+        if (!MULTI_WITH_ENGLISH.test(audioWords(w))) return false;
         // a named other language next to MULTi/ENG still carries an English track; hard-coded subs never pass
         return MULTI_WITH_ENGLISH.test(w) && !/[Ѐ-ӿ]/.test(w) && !/\b(hardsub|hc|korsub|subita)\b/i.test(w);
     }
@@ -53,7 +58,7 @@
     // What may follow the title in a release name: a year, a season or episode, a resolution or an edition.
     // Anything else means a different title that starts the same ("Avatar" vs "Avatar Aang The Last
     // Airbender", "Avatar The Last Airbender" vs "Avatar The Legend of Aang").
-    var AFTER = /^((19|20)\d\d|s\d{1,2}(e\d{1,3})?|e\d{1,3}|season|seasons|series|complete|\d{3,4}p|4k|uhd|hdr|extended|remastered|unrated|imax|directors|theatrical|repack|proper|web|webrip|bluray|hdtv|multi|dual|aka|\d{1,2}x\d{2})$/;
+    var AFTER = /^((19|20)\d\d|s\d{1,2}(e\d{1,3})?|e\d{1,3}|season|seasons|series|complete|\d{3,4}p|4k|uhd|hdr|extended|remastered|unrated|imax|directors|theatrical|repack|proper|web|webrip|bluray|blu|bd|bdrip|brrip|hdtv|hevc|x26[45]|multi|dual|aka|\d{1,2}x\d{2})$/;
 
     // the names a release may go by: the title, its original title, and TMDB's alternative titles (the server's pick has
     // them) that say the whole title and more. All 233 releases of "Ninjago: Masters of Spinjitzu" are "LEGO Ninjago
@@ -66,15 +71,62 @@
         }));
     }
 
-    // the release name starts with one of names(), followed by one of AFTER or nothing.
+    // Other names, which alone may mean another title: a film's title without its "The Movie", TMDB's alternative titles
+    // that don't hold the whole title, and a series' name in Latin letters where it has another script. TMDB calls
+    // 378064 "A Silent Voice: The Movie", releases "A Silent Voice (2016)" or "[Judas] Koe no Katachi (A Silent Voice)":
+    // of 200 found only two had the whole title, and the 1080p one had no English audio (2026-12-27, a download in
+    // German). Used by sameTitle with something else to go by.
+    function otherNames(movie) {
+        var film = !!movie.title, own = [movie.title, movie.name].filter(words), out = [];
+        var alt = movie.alternative_titles || {}, home = movie.origin_country || [];
+        if (film) own.forEach(function (x) { var w = words(x).replace(/ the movie$/, ''); if (w !== words(x)) out.push(w); });
+        var foreign = !words(movie.original_title || movie.original_name);
+        (alt.results || alt.titles || []).forEach(function (a) {
+            // (mostly another script: "2001" is left of "アメリ：2001")
+            var w = words(a.title);
+            if (w.replace(/[^a-z]/g, '').length < 4 || /[^\u0000-\u024F\u1E00-\u1EFF\u2000-\u206F]/.test(a.title)) return;
+            if (!film && !(foreign && home.indexOf(a.iso_3166_1) >= 0 && w.indexOf(' ') > 0 &&
+                !own.some(function (x) { return (' ' + words(x) + ' ').indexOf(' ' + w + ' ') >= 0; }))) return;
+            out.push(w);
+        });
+        return out;
+    }
+
+    // The release name starts with the title's names, one or several ("Koe no Katachi (A Silent Voice)"), followed by one of
+    // AFTER or nothing. One of names() is enough; of otherNames() a film needs two, or its year in the release name.
     // Leading tags such as [LAMPA] or "www.site.org -" are skipped.
     function sameTitle(t, movie) {
         var name = words(t.replace(/^\s*(\[[^\]]*\]|\([^)]*\)|www\.\S+\s*-?)\s*/gi, ''));
-        return names(movie).some(function (x) {
-            var w = words(x);
-            if (!w || name.indexOf(w) !== 0) return false;
-            var next = name.slice(w.length).trim().split(' ')[0];
-            return next === '' || AFTER.test(next);
+        var sure = names(movie).map(words), other = otherNames(movie).filter(function (w) { return sure.indexOf(w) < 0; });
+        var want = +((movie.release_date || '') + '').slice(0, 4), y = year(t);
+        var enough = !movie.title || (want && y && Math.abs(y - want) <= 1) ? 1 : 2;
+        return (function from(rest, used) {
+            var next = rest.split(' ')[0];
+            if ((used.sure || used.others.length >= enough) && (next === '' || AFTER.test(next))) return true;
+            return sure.concat(other).some(function (w, i) {
+                if (rest !== w && rest.indexOf(w + ' ') !== 0 || used.others.indexOf(w) >= 0) return false;
+                return from(rest.slice(w.length).trim(), { sure: used.sure || i < sure.length, others: used.others.concat(w) });
+            });
+        })(name, { sure: false, others: [] });
+    }
+
+    // What to search for: the original title as Lampa does, the title, and for anime its name in Latin letters. A
+    // search for 映画 聲の形 found 95 torrents on 2026-12-31, one usable in 1080p; "A Silent Voice" 229 with 20 of them.
+    // "The Movie" is left out: the sites want every word.
+    function queries(movie) {
+        var own = [movie.original_title || movie.original_name, movie.title || movie.name], seen = {};
+        var alt = movie.alternative_titles || {}, usable = otherNames(movie);
+        // (TMDB has several spellings of it: "Sousou no Frieren", the one releases use, is marked Romaji)
+        var latin = (alt.results || alt.titles || []).filter(function (a) {
+            return (movie.origin_country || []).indexOf(a.iso_3166_1) >= 0 && usable.indexOf(words(a.title)) >= 0;
+        }).sort(function (a, b) { return /^romaji$/i.test(b.type) - /^romaji$/i.test(a.type); })[0];
+        if (latin && movie.original_language !== 'en' && anime(movie)) own.push(latin.title);
+        return own.map(function (q) {
+            // release names have no accents: "Les Misérables"
+            return (q || '').normalize('NFD').replace(/([a-z])[\u0300-\u036f]+/gi, '$1').normalize('NFC').replace(/\s*[:\u2013-]?\s*\bthe movie$/i, '').trim();
+        }).filter(function (q) {
+            var k = words(q) || q;
+            return q && !seen[k] && (seen[k] = true);
         });
     }
 
@@ -101,6 +153,16 @@
         return m ? +(m[1] || m[2]) : 0;
     }
 
+    // One season with a year is named after the year the show began or that season's own. The years on air alone let another
+    // show in while this one still runs: "ONE PIECE 2023 S01" (the live action) was what played for the 1999 anime
+    // (2026-12-31). Not with two years in the name ("2005-2008").
+    function ofSeason(t, y, season, movie) {
+        var began = +((movie.first_air_date || '') + '').slice(0, 4), own = (movie.seasons || []).filter(function (x) { return x.season_number === season; })[0];
+        var aired = own && +((own.air_date || '') + '').slice(0, 4);
+        if (!began || !aired || t.match(/\b(19[2-9]\d|20\d\d)\b/g).length > 1) return true;
+        return Math.abs(y - began) <= 1 || Math.abs(y - aired) <= 1;
+    }
+
     // Does this release hold what we want to watch?
     function fits(t, movie, target) {
         if (!target) {                                         // a film: not a series, the right year
@@ -113,6 +175,7 @@
         var s = seasons(t);
         if (!s) return /\bcomplete\b/i.test(t) || /\bseries\b/i.test(t);
         if (target.season < s[0] || target.season > s[1]) return false;
+        if (y && s[0] === s[1] && !ofSeason(t, y, s[0], movie)) return false;
         var e = episode(t);
         return !e || e === target.episode;
     }
@@ -152,10 +215,13 @@
     //     looks as good as an H.264 one 1.5x its size), up to 70 % of the band's top; 10-bit a little more
     //   * streaming: the real bitrate above the band's top is too heavy; seeders count, half as much as quality
     // anime: favour releases with the audio wanted (untagged anime releases are usually Japanese with subtitles)
+    // (English named, or dual audio, which for anime is Japanese and English. "MULTi" may be without it: Crunchyroll's of
+    // A Silent Voice is German, Spanish, French, Italian and Japanese)
     function audioFit(t, audio) {
-        var dub = /\b(dubbed|dub|english audio|eng audio)\b/i.test(t), dual = /\b(dual|multi)[ .-]?(audio)?\b/i.test(t);
-        if (audio === 'ja') return dual || /\b(japanese|jpn)\b/i.test(t) ? 1 : dub ? -2 : 0.5;
-        return dub || dual ? 1 : -0.5;
+        var w = audioWords(t), dual = /\bdual\b/i.test(w), multi = /\bmulti\b/i.test(w);
+        var eng = /\b(eng|english|dubbed|dub)\b/i.test(w), jap = /\b(japanese|jpn|jap)\b/i.test(w);
+        if (audio === 'ja') return dual || multi || jap ? 1 : eng ? -2 : 0.5;
+        return eng || dual ? 1 : multi ? 0 : -2;
     }
 
     // What a swarm sends, roughly, from its seeders: 17 seeders (6 connected) sent 2.6 Mbit/s to ruby
@@ -332,7 +398,7 @@
         });
     }
 
-    window.rubyPick = { ranked: ranked, best: best, resolution: resolution, anime: anime, bitrate: bitrate, describe: describe,
+    window.rubyPick = { ranked: ranked, best: best, queries: queries, resolution: resolution, anime: anime, bitrate: bitrate, describe: describe,
         english: english, seasons: seasons, episode: episode, file: file, span: span, holds: holds, following: following, LABEL: LABEL,
         hashOf: hashOf, key: key, twins: twins, alive: alive };
 })();

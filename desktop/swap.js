@@ -38,7 +38,8 @@
         var m = RE.exec(stream), link = release && (release.MagnetUri || release.Link);
         if (!m || !link) return Promise.reject(new Error(m ? 'no link' : 'not a remux stream'));
         var q = 'link=' + encodeURIComponent(link) + '&title=' + encodeURIComponent(release.Title || '') + '&like=' + m[1] + ':' + m[2] +
-            '&at=' + Math.floor(at || 0) + '&secs=' + (secs || 60) + (/[?&]lang=ja\b/.test(stream) ? '&lang=ja' : '');
+            '&at=' + Math.floor(at || 0) + '&secs=' + (secs || 60) + (/[?&]lang=ja\b/.test(stream) ? '&lang=ja' : '') +
+            (/&tmdb=\d+&kind=\w+/.exec(stream) || [''])[0] + '&strict=1';
         var late = new Promise(function (r, no) { setTimeout(function () { no(new Error('no answer in ' + PREPARE_MS / 1000 + ' s')); }, PREPARE_MS); });
         var ask = function (again) {
             return fetch(base() + '/gst/warm?' + q, { cache: 'no-store' }).then(function (r) {

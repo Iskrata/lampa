@@ -5,7 +5,8 @@
 //   * opening: a release whose file list has no video in it (a fake: Clayface's 1080p releases were each one
 //     .exe on 2026-10-20) or that nobody sends the file list of switches to the next one
 //   * another film: the server refused it, its video's length isn't this title's (server/remux/pick.js
-//     sameFilm): the next one, as many times as there are releases (each costs a few seconds of probing)
+//     sameFilm), or it is dubbed in another language only (audioOf): the next one, as many times as there are releases
+//     (each costs a few seconds of probing)
 //   * playing: when the release stops sending (the remux says so) or can't keep up while the video waits, it
 //     switches to the next best release of the same resolution, else of a smaller one, and goes on at the same
 //     moment, up to 3 times. While the player is open that happens inside it (swap.js), with no tap and no question
@@ -166,7 +167,7 @@
     function report(c, why) {
         var h = c.hash || rubyPick.hashOf(c.release), movie = c.movie || {};
         // a link that failed may work again (LimeTorrents refuses bursts): not remembered
-        if (!h || !movie.id || why === 'dead' || why === 'other' || why === 'nolink') return;
+        if (!h || !movie.id || why === 'dead' || why === 'other' || why === 'dubbed' || why === 'nolink') return;
         fetch(Lampa.Torserver.url() + '/gst/pick/failed?hash=' + h + '&tmdb=' + movie.id + '&kind=' +
             (movie.original_name || movie.name && !movie.title ? 'tv' : 'movie') + '&why=' + why +
             '&title=' + encodeURIComponent(c.release.Title || c.release.title || ''), { method: 'POST' }).catch(function () {});
@@ -174,9 +175,9 @@
 
     function stop() { clearInterval(watch); watch = 0; }
 
-    // a switch away from another film, a format no browser plays or a link that failed isn't the swarm's fault and
+    // a switch away from another film, a foreign dub, a format no browser plays or a link that failed isn't the swarm's fault and
     // costs no wait: it doesn't count (the list runs out instead)
-    function isFree(why) { return why === 'other' || why === 'codec' || why === 'nolink'; }
+    function isFree(why) { return why === 'other' || why === 'dubbed' || why === 'codec' || why === 'nolink'; }
     function switchRelease(why) {
         stop();
         var free = isFree(why);
@@ -184,6 +185,7 @@
         var v = Lampa.PlayerVideo.video(), at = v && v.currentTime > 5 ? v.currentTime : c && c.at || 0;
         var what = why === 'dead' ? 'This release stopped sending' : why === 'nopeers' ? 'Nobody is sharing this release' :
             why === 'nofiles' ? 'This release has no video in it' : why === 'nolink' ? "This release couldn't be fetched" : why === 'other' ? 'This release is a different film with the same name' :
+            why === 'dubbed' ? 'This release is dubbed in another language' :
             why === 'codec' ? "This release is in an old video format that can't be played here" :
             'This release is too slow to play';
         console.log('Ruby swarm', why, c && c.hash, 'at', Math.round(at), 'next:', next && next.Title);

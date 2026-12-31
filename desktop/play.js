@@ -701,6 +701,9 @@
             if (card && card.id && !/[?&]tmdb=/.test(u))
                 u += '&tmdb=' + card.id + '&kind=' + (card.original_name || card.first_air_date ? 'tv' : 'movie');
             u += '&who=' + who();
+            // strict: Play chose this release, so one dubbed only in other languages is refused and the next one opened
+            // (compat.js). One picked by hand in Lampa's list plays as it is
+            if (on() && opened && card && opened.id === card.id && !/torrents$/.test(a.component || '')) u += '&strict=1';
             return streamLang ? u + '&lang=' + streamLang : u;
         };
         // closing a film says which player closes it: another device may be watching the same one

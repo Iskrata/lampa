@@ -1,5 +1,5 @@
 // Warming a file up before anyone plays it (README "Warming up"):
-//   GET /gst/warm?link=<magnet or this service's /gst/link>[&season=&episode=][&at=|&pct=][&secs=][&lang=ja][&title=][&tmdb=]
+//   GET /gst/warm?link=<magnet or this service's /gst/link>[&season=&episode=][&at=|&pct=][&secs=][&lang=ja][&title=][&tmdb=[&kind=][&strict=1]]
 //   GET /gst/warm?link=...&like=<hash>:<file>   (the same episode as that file of another torrent, by its name: a player
 //                                                switching releases, desktop/swap.js)
 //   GET /gst/warm?hash=<hash>&index=<file>&now=1...   (the start a player waits for, desktop/compat.js: never 'busy')
@@ -26,7 +26,7 @@ const { post: torrserver, keep } = require('./torrserver');
 const align = require('./align');
 const swarm = require('./swarm');
 const releases = require('./releases');
-const { rules } = require('./pick');
+const picks = require('./pick');
 
 // WARM_S: the torrent comes back to Play closed (TorrServer's 30 s idle timeout) and finding peers again took 41 s
 // for the first segment past the warm ones (Breaking Bad S2E3, 2026-10-26, README "Warming up"): 30 s made playback
@@ -38,7 +38,7 @@ const sec = ms => (ms / 1000).toFixed(1) + ' s';
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 // S02E10, 2x10, S02E10E11: desktop/pick.js span, the same as in the browser -> { season, first, last }
-const span = p => rules.span(p);
+const span = p => picks.rules.span(p);
 function episodeOf(p) {
     const e = span(p);
     return e ? { season: e.season, episode: e.first } : null;
@@ -55,12 +55,12 @@ function pickFile(files, season, episode) {
 
 const isVideo = (id, t) => t.file_stats.some(f => f.id === id && VIDEO.test(f.path || ''));
 
-async function fileList(hash) {
-    const until = Date.now() + LIST_MS;
+async function fileList(hash, ms = LIST_MS) {
+    const until = Date.now() + ms;
     for (;;) {
         const t = await torrserver('/torrents', { action: 'get', hash });
         if (t && t.file_stats && t.file_stats.length) return t.file_stats;
-        if (Date.now() > until) throw fail(504, 'no file list in 60 s');
+        if (Date.now() > until) throw fail(504, `no file list in ${ms / 1000} s`);
         await new Promise(r => setTimeout(r, 1000));
     }
 }
@@ -110,6 +110,8 @@ async function warm(q, session, left = () => false) {
             if (!t || !t.hash) throw fail(502, 'TorrServer refused the torrent');
             hash = t.hash.toLowerCase();
         }
+        // (which track plays may depend on the title's own language: server.js session)
+        if (/^\d+$/.test(q.get('tmdb') || '')) releases.watching(hash, q.get('tmdb'), season || q.get('kind') === 'tv' ? 'tv' : 'movie');
         const files = await fileList(hash), listed = Date.now();
         if (!index) {
             const f = pickFile(files, season, episode);
@@ -121,6 +123,9 @@ async function warm(q, session, left = () => false) {
         }
         if (q.get('now')) started = swarm.starting(hash, index);
         const s = into = await session(hash, index, lang), opened = Date.now();
+        // only dubs in other languages (strict: a release Play chose, server.js): a player switching goes to the next one
+        if (q.get('strict') === '1' && await picks.audioOf(q.get('tmdb'), q.get('kind'), s.m.langs, lang) === 'none')
+            throw fail(409, `no English audio: this file has ${s.m.langs.join(', ')}`);
         await s.init();
         const pct = Math.min(Math.max(+q.get('pct') || 0, 0), 99), b = s.m.bounds;
         // what this call made (segments not on disk before), and how long that took: how fast the torrent keeps up
@@ -186,4 +191,4 @@ async function warm(q, session, left = () => false) {
     }
 }
 
-module.exports = { warm, isVideo, episodeOf, span, pickFile };
+module.exports = { warm, isVideo, episodeOf, span, pickFile, fileList };

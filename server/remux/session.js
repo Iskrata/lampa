@@ -17,6 +17,7 @@ const sidecar = require('./sidecar');
 const opensubs = require('./opensubs');
 const translate = require('./translate');
 const swarm = require('./swarm');
+const { tidy, single } = require('./tidy');
 const cfg = require('./config');
 
 // How far ahead of the player: AHEAD segments always, and the rest of the file (up to FAR_BYTES, about an episode or
@@ -236,6 +237,7 @@ class Session {
         this.waiters = [];
         this.filled = new Set();   // where fill() started a run
         this.cues = media.subs.map(() => new Map());   // per subtitle: "start|text" -> cue
+        this.tidied = [];   // per subtitle: those made readable (lines)
         // subtitle files of the torrent (media.js sidecars): read whole, once
         this.sidecars = Promise.all(media.subs.map((s, k) => s.sidecar != null && sidecar.cues(media.hash, s.sidecar, s.lang)
             .then(cues => { for (const c of cues) this.cues[k].set(c.start.toFixed(3) + '|' + c.text, c); })
@@ -697,9 +699,11 @@ class Session {
     // WebVTT for one whole track, as far as it is known: for a player given subtitles as a file instead of in
     // the HLS master (desktop/compat.js). The file's own come in as ffmpeg reads ahead, and the fits improve, so
     // that player asks again now and then.
-    async subtitleFile(id) {
+    // one: never two lines on at once, for an MP4 (download.js)
+    async subtitleFile(id, one) {
         this.used = Date.now();
-        return 'WEBVTT\n\n' + vtt(await this.allCues(id));
+        const cues = await this.allCues(id);
+        return 'WEBVTT\n\n' + vtt(one ? single(cues) : cues);
     }
 
     // (ms: wait no longer than that for the torrent's subtitle files, then answer with what is known; from-to: the
@@ -720,7 +724,7 @@ class Session {
                 if (ms && this.fetched && !this.better && this.cues[0].size >= 20)
                     await Promise.race([this.fetched, new Promise(r => setTimeout(r, ms).unref())]);
             }
-            all = k === 0 && this.english && this.better ? this.better : [...this.cues[k].values()];
+            all = k === 0 && this.english && this.better ? this.better : this.lines(k);
         } else if (id === 'osen') {
             // (more of the file's own lines may have been read since, and show that the download isn't this video)
             const picked = async () => { await this.englishPicked(); this.fit(); await this.englishPicked(); };
@@ -797,14 +801,23 @@ class Session {
     // English in step with the video: the download lined up, else the file's own as far as ffmpeg has written them
     englishRef() {
         if (this.english) this.readCues(0);
-        return this.better || (this.english ? [...this.cues[0].values()].sort((a, b) => a.start - b.start) : []);
+        return this.better || (this.english ? this.lines(0) : []);
+    }
+
+    // the file's own lines as they are shown, by start: an ASS track's come as drawings, frames and syllables too (tidy.js)
+    lines(k) {
+        const cues = this.cues[k], last = this.tidied[k];
+        if (last && last.size === cues.size) return last.cues.slice();
+        const ass = /^(ass|ssa)$/.test(this.m.subs[k].codec_name || ''), t = { size: cues.size, cues: tidy([...cues.values()], ass) };
+        this.tidied[k] = t;
+        return t.cues.slice();
     }
 
     // the file's own lines in another language, when it has no English
     otherRef() {
         if (this.other < 0) return [];
         this.readCues(this.other);
-        return [...this.cues[this.other].values()].sort((a, b) => a.start - b.start);
+        return this.lines(this.other);
     }
 
     // The lines in step with the video that a download is lined up with by timing (`lang`: which, for the log). In a
@@ -875,7 +888,7 @@ class Session {
 
     // Once the file's own subtitle 0 has enough lines: TV captions (ALL CAPS) get replaced
     checkCaptions() {
-        const ref = [...this.cues[0].values()];
+        const ref = this.lines(0);
         if (!this.checked && ref.length >= 15) {
             this.checked = true;
             if (opensubs.shouting(ref)) {
@@ -964,7 +977,7 @@ class Session {
             if (!this.settled && !ext.best && (a.misfit || (a.cues && ref.length >= opensubs.MIN_REF && share < LOOSE))) this.nextEnglish(share);
             return;
         }
-        const ref = [...this.cues[0].values()];
+        const ref = this.lines(0);
         if (ref.length < 20 || ref.length < this.fitted + 40) return;
         this.fitted = ref.length;
         const a = opensubs.align(ext.cues, ref);

@@ -251,7 +251,8 @@ episode.
    - name a resolution (4K, 1080p, 720p) and have enough seeders (15 / 5 / 3);
    - aren't CAM/TS/screener/3D;
    - are English: no other language in the name, unless it's a MULTi/dual-audio release that says ENG;
-     Cyrillic titles never pass;
+     Cyrillic titles never pass. A language named for the subtitles only ("Multi-Subs", "VOSTFR", "Jap+Eng … ESub") is
+     read as that, not as the audio (since 2026-12-31);
    - are this title: the release name **starts** with the title (after tags like `[LAMPA]`), followed by a
      year, season, resolution or edition word, not by more words. "Avatar" doesn't match "Avatar Aang The
      Last Airbender", and "Avatar The Last Airbender" doesn't match "Avatar The Legend of Aang". TMDB's
@@ -261,6 +262,9 @@ episode.
      and LEGO Masters 0 → 7 (each season's first episode). A film:
      the year within one, no series packs. A series: a year in the name must be within its years on air,
      which tells the 2005 animated "Avatar: The Last Airbender" from the 2024 live-action one;
+     Since 2026-12-31 a foreign title's other names count too (`otherNames`: the English one without its "The Movie", an
+     anime's Latin-letter Japanese one), and a one-season release naming a year must be of the show's first year or that
+     season's, give or take one: "ONE PIECE 2023 S01", the live action, was all the 1999 anime had;
    - hold the episode wanted: a pack whose season range covers it, or that exact episode;
    - don't say they're another film ("The Odyssey 2026 (NOT The Chris Nolan FILM) 1080p").
 
@@ -289,6 +293,10 @@ episode.
      20+ min off) is another film. The server refuses it (409), remembers it for this title only, and the
      player goes to the next release: "This release is a different film with the same name: switching to …".
      These switches don't count towards the 3 for dead or slow releases; the list running out does.
+   - **Only foreign dubs** (2026-12-31, after a film played and downloaded in German): the names don't always say it, so the
+     server looks at the file's tracks and refuses one with neither the audio asked for, nor English, nor the title's own
+     language: "This release is dubbed in another language: switching to …". Only for a release Play chose (`&strict=1` on
+     the stream): one picked by hand in Lampa's list plays. server/remux/README.md "Which audio plays".
 3. **Rank** each resolution's releases, picture quality first:
    - **Source:** Blu-ray > WEB-DL > WEBRip > HDTV.
    - **Bitrate adjusted for the codec:** x265/HEVC ×1.5, AV1 ×2 against H.264. It rewards a fuller
@@ -498,29 +506,38 @@ Settings → Interface → "Pick torrents for me" turns all of this off.
 
 For watching offline, mostly on iPhones (the user's call, 2026-10-20). Title pages get a **Download** button
 after Play, on computers and phones where the remux service is on (`torrserver_gts`), not on TVs. The
-server makes the file (`server/remux/README.md`, "Downloads"): one MP4 with the video as is, AAC audio and
+server finds the copy and makes the file (`server/remux/README.md`, "Downloads"): one MP4 with the video as is, the
+audio in English plus the title's own language, Bulgarian and Russian where the copy has them, and
 English/Bulgarian/Russian subtitles inside. On an iPhone, Safari saves it to Files → Downloads, and it plays
-there or in the TV app without Lampa or a connection.
+there or in the TV app without Lampa or a connection; both list the audio and subtitle tracks.
 
-1. **Download** runs Play's own flow in download mode (`rubyPlay.download`, `play.js`):
-   - the same search and ranking, and no question: the best 1080p release, else 720p, else what there is.
-     1080p fits a phone (a film is about 2–8 GB; 4K files are 10–20 GB). The user's call, 2026-10-20;
-   - nothing found: a message, never Lampa's torrent list (it plays what's picked in it);
-   - Lampa's torrent flow then opens the release. When its file list comes, the file (the film, or the
-     episode) goes to the server as a job, and the list is closed with its own Back.
-2. **The button** shows where the job is: "Preparing 34%", "Adding subtitles", "Waiting for another
-   download to finish", then "Ready to save". It asks the server every 5 s while a job is running, also
-   after leaving the page and coming back.
-3. **On a film,** the button then offers "Save to this device" (size and the subtitle languages inside) and
-   "Delete from the server". Save is a link with `download`: the browser's own download.
-4. **On a series,** it lists the episodes downloaded or being made, plus "Download S1 E4": the episode after
+1. **Download** asks the server for the title (`POST /gst/download`), and that's all: no loading screen, no question. The
+   server takes what Play would, in 1080p, else 720p, else 4K (the user's call, 2026-10-20), films up to 8 GB first, and
+   goes to the next copy when one isn't in English, is another film, doesn't come or crawls. Until 2026-12-31 the page
+   opened the release in Lampa's own torrent window first and handed over that one file, whatever was in it. That way is
+   still there for a server that can't search (503): `rubyPlay.download`, then `begin`.
+2. **The button** shows where the job is: "Finding a copy…", "34% · 12 min left", "Adding subtitles", "Almost ready",
+   "Waiting" (two others are being made), then "Ready to save", or "Download failed". It asks the server every 5 s while a job
+   is running, also after leaving the page and coming back, and at once when a phone is unlocked.
+3. **A note** says when it's ready or failed, wherever you are in the app, on the device that asked for it (its jobs are in
+   `ruby_downloads`; asked every 20 s). Not over a playing video: after it closes.
+4. **On a film,** the button then offers "Save to this device" ("1080p · 2.4 GB · audio: English, Japanese · subtitles:
+   English, Bulgarian") and "Delete from the server", with the day it goes by itself. A failed one says why, with "Try
+   again". Save is a link with `download`: the browser's own download.
+5. **On a series,** it lists the episodes downloaded or being made, plus "Download S1 E4": the episode after
    the last one downloaded, by TMDB's season sizes. With none yet, it's the episode where you are
    (`resume.js`).
 
 Files stay on the server for 3 days and are shared: a film someone else downloaded is ready at once. The
 name on the device is "Title (Year).mp4" or "Show S01E03.mp4".
 
-Checked 2026-10-20 in the built-in browser, through `tools/dev-server.js` with a local remux and a stand-in
+Checked 2026-12-31 in the built-in browser with a stand-in TorrServer and Jackett: a German dub, a torrent nobody sends and one
+that crawls were passed over for a dual-audio copy whose connection broke once; the button's every state; the note after
+leaving the page. AVFoundation (what iPhones play with) lists that file's audio as English, Japanese and Bulgarian and
+its subtitles as English and Bulgarian. At 375 px the button, the ready menu and the failed one ("There's no good English copy of it to
+download yet. Try again in a few days.") fit. Real films on ruby: server/remux/README.md "Downloads". Not tried on a real iPhone.
+
+Checked 2026-10-20, before that rebuild, in the built-in browser, through `tools/dev-server.js` with a local remux and a stand-in
 TorrServer (the tailnet to ruby was down; Lampa's search was stubbed with one public-domain release, so
 Jackett's key stays out of test browsers):
 - **The flow:** Download → Lampa's torrent flow → the file sent to the server → Lampa's window closed.
