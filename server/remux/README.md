@@ -903,8 +903,9 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
   lost 100 points as "another film": the file's title split at the "é" into "am" and "lie". Now a subtitle in
   more than one file loses 100 points and title words are compared without accents; checked in Node on that
   day's search answer (old rules: the 2-CD file, new: the STM one). Picks made under older rules are made again.
-- **A download that isn't this video** (no fit by timing with plenty of English, below) is left out for that
-  torrent file (`not` in its pick file) and the next one is downloaded, at most 2 per language and session.
+- **A download that isn't this video** (no fit by timing with 200+ lines to go by, below) is left out for that
+  torrent file (`not` in its pick file) and the next one is downloaded, at most 2 per language and session. English
+  too since 2026-12-31, and there also one that is only loosely in step ("No English in the file" below).
 - **Quota.** A download counts against the account's daily quota (about 20 a day free, 1,000 VIP; anonymous
   downloads are off for this key). Each one is kept in `REMUX_SUBS` (`os-<file id>.srt`, and the pick per
   torrent file), so an episode is downloaded once for everyone. The log line says how many are left.
@@ -949,8 +950,22 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
   fit, then every 40. Desperate Housewives S4E14 (OKKO WEB-DL, `0bca0e21:14`, Russian inside, 25 fps): the English pick
   is timed for 23.976 fps and was shown as it was, 20 s late at 8 min, 100 s at the end ("the subs are off"). Measured
   2026-12-29 on 795 of its 803 lines, against the median shift of the matched line patterns within a minute: median error
-  50.5 s before, 0.06 s after, worst 0.40 s. The first fit came at 35 Russian lines (2 min of the episode); segments
-  answered before it keep the lines as downloaded (up to about 6 s late there).
+  50.5 s before, 0.06 s after, worst 0.40 s. Segments answered before the first fit keep the lines as downloaded (up to
+  about 6 s late there; S4E16 from cold on 2026-12-31: up to 1.9 s early in the first 40 s).
+- **That English must fit, and closely** (2026-12-31, `session.js` `nextEnglish`). The next episode, S4E15 (`0bca0e21:15`),
+  got "14 anchors, no fit, left as it was": ION10's WEBRip, shown 12 s late in the first 6 min and 119 s in the last 6 (medians)
+  ("the subs were out of sync again"). Two causes, both fixed: the fit itself (below), and that a download without one was
+  shown anyway. Now one that doesn't fit with 200+ lines read is dropped before the player gets its lines, and one that
+  scores under 0.2 per line (`LOOSE`) is shown while up to 2 others are looked at; the best is kept (`best` in the
+  pick file; not marked when a download failed on the way, so the rest is looked at next time). S4E15, end to end through the service on ruby: ION10 0.07 per line, then BNVST's DVDRip
+  0.52. Against the speech at 31-33 min (whisper, first words of a line): yesterday's lines 99-105 s
+  late, ION10 lined up -2.0..+2.4 s (33 lines), BNVST -0.56..+0.40 s (39 lines). `LOOSE` rests on this one episode;
+  a different translation of a film often scores 0.1-0.4 as well, so it can cost 2 downloads for nothing.
+- **In place of TV captions the score can't tell a loose download** (2026-12-31, not solved). S4E15's AMZN copy
+  (`363e31e3:14`) against the speech in a few minutes of it: its own captions are over 0.5 s off on 34 % of lines, and ION10, made from the same
+  captions, copies that (42 %; 9 % over 1 s) and scores best against them (0.27 per line). BNVST scores 0.10 and is the
+  tighter one: lined up by timing instead of words, 25 % over 0.5 s, 2 % over 1 s, and most of what is left is
+  `CAPTION_LAG` (median -0.39 s). One episode, 59 lines: too little to change the pick or the lag on.
 - With no lines in the file to line up with, a hash match is used as it is, and otherwise the best guess as it is. That
   guess is often far off: another release's timing ("Subtitle files in the torrent" below: 108 s by 40 min).
   Lining it up with the speech in the audio instead was tried on 2026-10-24 and doesn't work with a loudness
@@ -1028,33 +1043,33 @@ Picking, on top of the rules above:
 **Lined up by timing** (`alignTiming`, 2026-10-19). Words can't be matched across languages, but the
 lines' starts can: where people talk and pause is the same in any translation. The reference is English in
 step with the video: the download lined up by words, else the file's own English, else the English download as
-it is; in a file with no English but another language's lines, those. Each line's start and those of its 8 neighbours on each side form a pattern; a pair (download time ->
-video time) is a line whose pattern lands on reference starts (within 0.3 s) for at least 9 of its 16
-neighbours at one shift, and at least 3 fewer at any other. Shifts tried: the most common differences of
-starts around that line (6 peaks of a 0.2 s histogram, up to 15 min either way), each at the speeds a release
-is commonly converted by (1, 25/23.976 and back, 1.001 and back; the one with most pairs wins). From there as
-for words: the longest chain moving forward in both, runs of 3+ whose shift changes by at most 1.5 s, the shift
-followed from anchor to anchor. From 20 English lines, again every 40 more (about 0.15 s each for a film).
+it is; in a file with no English but another language's lines, those. **Since 2026-12-31 a path of shifts**: at each speed a
+release is commonly converted by (1, 25/23.976 and back, 1.001 and back) every start of the download may sit at any shift within
+3 min (0.2 s steps), and the best path through them is found (Viterbi): a line scores by how close a start of the reference is
+against how often one is there by chance, a drift costs little, a jump (an edit, an advert break) costs 12, about as
+much as a dozen well-placed lines bring. The speed with the best score wins; a line's exact shift is the middle one of the
+matching lines around it. A fit needs a score of 12. From 20 lines, again every 40 more (45-89 ms for an
+episode, the old way 161 ms). Why not the pattern of each line's 16 neighbours as before (2026-10-19): releases that cut
+their lines differently share too few of them. ION10's S4E15 has 57 % of its starts within 0.3 s of a Russian one (17 % by
+chance) and five steps of about 5 s at the advert breaks: 14 anchors, no fit. The old way also took 43 of 281 pairs of
+unrelated subtitles for a fit.
+- **Measured 2026-12-31** (scratch scripts, the 157 subtitles kept on ruby and the lines of real sessions):
+  - 281 pairs of unrelated subtitles score at most 5, 34 matching pairs at least 100, ION10 onto the Russian 49. With only the first lines of the
+    reference (18 right pairs, 32 wrong): wrong ones at most 8 at every count; right ones at least 9 with 60 lines, 12
+    with 100, 22 with 200, so a right one may wait a few minutes for its fit but a wrong one isn't taken.
+  - All 16 Bulgarian and Russian picks kept on ruby fit their English, Amélie's among them (it had needed a method of
+    its own, one shift for the whole film, dropped now). Where the old fit was right the two agree within 0.2 s; S3E6's
+    Bulgarian was 4-7 s wrong before (read line by line).
+  - Another episode's English is refused: S4E14 on E13, E15 on E16, E16 on E15.
+  - Knives Out's Bulgarian (the -892.8 s jump of 2026-12-24) at 32 counts of English lines: none over 1 s off up to
+    5 min past the English read. With 30 s cut and 12 s put in: no line over 1.5 s off.
+  - Not measured again: the two Odysseys below (their files aren't kept).
 - **Between two runs** (an edit: a shift jump of more than 1.5 s) a line now takes the nearer run's shift
-  instead of sliding from one to the other over the gap (that put lines up to 38 s off below). This applies to
-  the English word fit too; its numbers above were measured before.
-- **An edit is a jump beyond the speed** (2026-12-29). The jump was measured on the plain time difference, which at
-  23.976/25 moves 1.5 s in 37 s by itself: any longer pause between two anchors looked like an edit, the run after it was
-  dropped (`unexplained`: the same shift explains its lines), and the lines in the gap were up to 6 s off (S4E14, 15 to
-  20 min). Old and new code on the 9 pairs of downloads kept on ruby, each against all of the English and its first 300
-  lines: 12 of 18 identical, the other 6 the same speed and shift with the same share of lines on an English one.
-- **No fit** when fewer than 20 % of the download's lines that land among the reference's (within 10 s of one)
-  are paired. With 200+ English lines (about 10 min) read and no fit, it isn't this video: the track shows no
-  lines (log: "not this video") and the next download is tried (above); with fewer, as it is until the next try.
-- **One shift for the whole film** (`wholeFilm`, 2026-11-10) before calling it no fit: a translation cut into
-  lines of its own has few starts in the English pattern. Amélie's two Bulgarian subtitles against the English
-  made for Ira's file got 46 and 55 anchors, no fit, so she saw no lines (2026-11-08). At each speed, the most
-  common start difference (0.2 s histogram, ±120 s) is the shift; a fit when at least 40 % of 100+ lines landing
-  among the reference start within 0.5 s of an English start. Measured 2026-11-10 against that English: the two
-  Bulgarian 52 % and 60 % (speed 23.976/25, shift -20.8 s and -1.2 s; spot checks at 0:35, 9:36, 42:48, 1:40:25
-  show the same sentence), the subtitles of 9 other films kept on ruby 14-25 %, none a fit. Edits within the
-  film aren't followed this way, so the anchor fit stays first.
-- **Measured 2026-10-19** (scratch scripts, srt files from OpenSubtitles and the file's own English extracted
+  instead of sliding from one to the other over the gap (that put lines up to 38 s off below). The word fit's; its
+  numbers above were measured before.
+- **No fit**: with 200+ reference lines (about 10 min) read, it isn't this video: the track shows no lines (log: "not
+  this video") and the next download is tried (above); with fewer, as it is until the next try.
+- **Measured 2026-10-19, the old way** (scratch scripts, srt files from OpenSubtitles and the file's own English extracted
   with ffmpeg):
   - **Real, two cinema copies of Nolan's "The Odyssey"**: the Bulgarian for "...TELESYNC.x264-DKS" onto the
     English for "...TELESYNC.HEVC.AAC2.0-SPLiCE". Truth from words: the Bulgarian for SPLiCE is in step with
@@ -1075,15 +1090,6 @@ followed from anchor to anchor. From 20 English lines, again every 40 more (abou
     was, 99-201 s. With only pieces of the English (the first 3 min and 60-63 min, as after a seek): 94
     anchors, median 0.013 s at 60-63 min.
   - The Russian for DKS is timed to a SPLiCE-like copy already: against SPLiCE's English, shift -0.3 s.
-- **Lines past the English read so far (2026-12-24).** Knives Out's Bulgarian jumped from -0.1 to -892.8 s (service log
-  18:57:12 UTC): three lines past the English read so far matched an earlier scene by chance, and 966 of 1,822 lines
-  went 15 min early until the next fit. A run at a new shift now counts only if the shift from before doesn't already
-  explain the English it claims (`opensubs.js` `unexplained`). Measured on that film's Bulgarian against its complete
-  English, a fit at every count from 60 to 2,267 lines: fits with more than 15 lines misplaced 21 -> 0. With The
-  Odyssey's four jumps put into the English: 18 -> 7, the 7 being the first 5:30 cut just reached (16-20 lines, the
-  same before and after). English in two pieces, as after a seek past a cut: 24 of 24 right. Its
-  pauses shuffled (a stand-in for another film): 10 of 12 refused, as before; the 2 are the whole-film method above at
-  0.40-0.41 with 250 English lines.
   - **End to end** through the service (local, TorrServer on the home server, that file with `tmdb=1368337`,
     segments and both tracks asked for in order to 14 min): the Bulgarian lined up at 20, 61, 101, 141, 182 and
     223 English lines with 17 to 217 anchors, shift 0.1 s (0.08 s more than against the extracted srt: the session

@@ -50,6 +50,10 @@ const SIDECAR_WAIT_MS = 4000;
 const TRANSLATE_WAIT_MS = 6000, PUMP_MS = 3000, URGENT = 12, SOON_S = 60;
 // OpenSubtitles downloads in one language found not to be this video before giving up (nextPick)
 const MISFITS = 2;
+// An English download lined up with the file's lines in another language (fit) that scores less than this per line is
+// timed loosely, and others are looked at. Desperate Housewives S4E15 against 678 Russian lines, 2026-12-31: ION10's
+// WEBRip 0.07 (one line in six over 1 s off), BNVST's DVDRip 0.52 (none; nine in ten within 0.2 s)
+const LOOSE = 0.2;
 // torrents whose files carry TV captions (ALL CAPS): the next episode fetches better subtitles right away
 const shouty = new Set();
 // how often the player's place is written down at most (place)
@@ -259,6 +263,8 @@ class Session {
         // video, are what OpenSubtitles' are lined up with (fit, osCues)
         this.other = this.english ? -1 : media.subs.findIndex(s => !(s.disposition && s.disposition.forced) && !/forced/i.test((s.tags && s.tags.title) || ''));
         this.fitted = -40;   // caption lines at the last fit (the first at 20)
+        this.tried = [];   // English downloads looked at and not taken at once: { ext, share } (nextEnglish)
+        this.settled = false;   // the best of those is taken: no more are looked at
         this.checked = false;
         fs.mkdirSync(dir, { recursive: true });
         // played before (shelf.js): the lines its runs wrote are placed by the file's delay (readCues)
@@ -629,7 +635,7 @@ class Session {
 
     // OpenSubtitles' answers for the languages the file has no subtitles in, waited for up to `ms`
     ready(ms = 8000) {
-        const all = Promise.all([this.english ? null : this.fetched].concat(Object.values(this.picks)));
+        const all = Promise.all([this.english ? null : this.englishPicked()].concat(Object.values(this.picks)));
         return Promise.race([all, new Promise(r => setTimeout(r, ms))]);
     }
 
@@ -716,8 +722,9 @@ class Session {
             }
             all = k === 0 && this.english && this.better ? this.better : [...this.cues[k].values()];
         } else if (id === 'osen') {
-            await this.fetched;
-            this.fit();   // (more of the file's own lines may have been read since)
+            // (more of the file's own lines may have been read since, and show that the download isn't this video)
+            const picked = async () => { await this.englishPicked(); this.fit(); await this.englishPicked(); };
+            await (ms ? Promise.race([picked(), new Promise(r => setTimeout(r, ms).unref())]) : picked());
             all = this.better || [];
         } else if (/^mt/.test(id)) {
             all = await this.mtCues(id.slice(2), from, to);
@@ -779,9 +786,8 @@ class Session {
             fit.lines = ref.length;
             // the file's own TV captions come up late (fit())
             const a = opensubs.alignTiming(cues, ref, !this.better && shouty.has(this.m.hash) ? opensubs.CAPTION_LAG : 0);
-            console.log(`${tag} ${lang} "${got.release}" against ${ref.length} ${ref.lang} lines by timing: ${a.anchors} anchors` +
-                (a.cues ? `, speed ${a.speed.toFixed(4)}, shift ${a.from.toFixed(1)} -> ${a.to.toFixed(1)} s` +
-                    (a.share ? ` (one for the whole film: ${(a.share * 100).toFixed(0)} % of lines on one of them)` : '') : a.misfit ? ', not this video: no lines' : ', no fit yet, as it is'));
+            console.log(`${tag} ${lang} "${got.release}" against ${ref.length} ${ref.lang} lines by timing: ${a.anchors} on one, score ${a.score.toFixed(0)}` +
+                (a.cues ? `, speed ${a.speed.toFixed(4)}, shift ${a.from.toFixed(1)} -> ${a.to.toFixed(1)} s` : a.misfit ? ', not this video: no lines' : ', no fit yet, as it is'));
             if (a.cues) fit.cues = a.cues;
             else if (a.misfit) { fit.cues = []; this.nextPick(lang, got); }
         }
@@ -894,25 +900,68 @@ class Session {
         return this.fetched;
     }
 
+    // the English download, and any tried after it (nextEnglish)
+    async englishPicked() {
+        for (let p; p !== this.fetched;) { p = this.fetched; await p; }
+    }
+
+    // The English download isn't this video, or is only loosely in step with it (fit; `share`: its score per line, 0 for
+    // no fit): the next one OpenSubtitles has is looked at, up to MISFITS, and the best of them kept for this file.
+    // While it comes: the loose one's lines; none after a misfit (`better` stays set: the master lists the track by it),
+    // or the player would be given wrong ones and keep them (subtitle()). None fits: the first one as it came.
+    nextEnglish(share) {
+        const got = this.ext, tag = `${this.m.hash.slice(0, 8)}:${this.m.index}`;
+        const f = Object.assign({ hash: this.m.hash, index: this.m.index, url: this.m.url }, this.source);
+        this.tried.push({ ext: got, share });
+        this.ext = null;
+        if (!share && !this.fitMap) this.better = [];
+        // (sure: nothing failed on the way, or the rest is looked at the next time the file is opened)
+        const settle = sure => {
+            const best = this.tried.reduce((x, y) => (y.share > x.share ? y : x));
+            this.settled = true;
+            if (!best.share) { this.better = best.ext.cues; return; }
+            opensubs.keep(f, 'en', best.ext, sure);
+            console.log(`${tag} en "${best.ext.release}" is the best of ${this.tried.length}`);
+            this.ext = best.ext;
+            this.fitted = -40;
+            this.fit();
+        };
+        opensubs.misfit(f, 'en', got.id);
+        if (this.tried.length > MISFITS) return settle(true);
+        console.log(`${tag} en "${got.release}" ${share ? 'is only loosely in step' : "isn't this video"}: looking at another`);
+        let failed = false;
+        this.fetched = opensubs.find(f, 'en').catch(e => { console.error(`${tag} ${e.message}`); failed = true; }).then(r => {
+            if (!r) return settle(!failed);
+            this.ext = r;
+            this.fitted = -40;
+            this.fit();
+        });
+    }
+
     // The download onto the file's own captions' timing by their words (opensubs.js align): from 20 caption
     // lines, again every 40 more, so later edits in the release are followed as the captions come in.
     // No English in the file: a download for this very file (hash match) as it is; else lined up by timing with the
     // file's own lines in another language (from 20, every 10 more until the first fit: S4E14's came at 35, 2 min of
-    // the episode); with none of those, or no fit, the best guess as it is.
+    // the episode); no fit yet, or none of those: the best guess as it is. With plenty of lines to go by, no fit means it
+    // isn't this video, and a low score that its lines are timed loosely: another is looked at (nextEnglish). Until
+    // 2026-12-31 a misfit was shown as it came: S4E15's 12 s late in its first minutes, 119 s at the end.
     fit() {
         const ext = this.ext, tag = `${this.m.hash.slice(0, 8)}:${this.m.index}`;
         if (!ext || !ext.cues.length) return;
         if (!this.english) {
-            if (!this.better) console.log(`${tag} subtitles from OpenSubtitles: "${ext.release}"${ext.match ? ' (made for this file)' : ''}`);
+            if (!ext.said) console.log(`${tag} subtitles from OpenSubtitles: "${ext.release}"${ext.match ? ' (made for this file)' : ''}`);
+            ext.said = true;
             this.better = this.better || ext.cues;
             if (ext.match || this.other < 0) return;
             const ref = this.stepRef();
             if (ref.length < 20 || ref.length < this.fitted + (this.fitMap ? 40 : 10)) return;
             this.fitted = ref.length;
             const a = opensubs.alignTiming(ext.cues, ref);
-            console.log(`${tag} en "${ext.release}" against ${ref.length} ${ref.lang} lines by timing: ${a.anchors} anchors` +
-                (a.cues ? `, speed ${a.speed.toFixed(4)}, shift ${a.from.toFixed(1)} -> ${a.to.toFixed(1)} s` : ', no fit, left as it was'));
-            if (a.cues) { this.better = a.cues; this.fitMap = a.map; }
+            console.log(`${tag} en "${ext.release}" against ${ref.length} ${ref.lang} lines by timing: ${a.anchors} on one, score ${a.score.toFixed(0)}` +
+                (a.cues ? `, speed ${a.speed.toFixed(4)}, shift ${a.from.toFixed(1)} -> ${a.to.toFixed(1)} s` : a.misfit ? ', not this video' : ', no fit yet, as it is'));
+            const share = a.cues ? a.score / ref.length : 0, most = Math.max(0, ...this.tried.map(t => t.share));
+            if (a.cues && (this.settled || share >= most)) { this.better = a.cues; this.fitMap = a.map; }
+            if (!this.settled && !ext.best && (a.misfit || (a.cues && ref.length >= opensubs.MIN_REF && share < LOOSE))) this.nextEnglish(share);
             return;
         }
         const ref = [...this.cues[0].values()];

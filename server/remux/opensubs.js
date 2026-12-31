@@ -3,10 +3,12 @@
 // Russian ones for a file without its own. Downloads cost quota (OpenSubtitles counts them per account per
 // day), so each is made once, only when wanted, and kept in cfg.subs for everyone.
 //   search({ hash, index, url, size, tmdb, kind, name }, lang) -> { id, release, match } | null
-//   misfit(f, lang, id): that pick doesn't line up with this file: the next search() picks another
+//   misfit(f, lang, id): that pick doesn't line up with this file: the next search() picks another; keep(f, lang, pick):
+//     the best of those looked at
 //   download(pick) -> cues; find(f, lang, pick?) -> { cues, id, release, match } | null: both, past garbled ones
 //   align(cues, ref) -> { cues, anchors, speed, from, to } | null: moved onto the file's own captions' timing
-//   alignTiming(cues, ref, lag) -> the same, or { cues: null, misfit }: another language, by the lines' timing
+//   alignTiming(cues, ref, lag) -> the same and its score, or { cues: null, score, misfit }: another language, by the
+//     lines' timing
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -200,6 +202,13 @@ function misfit(f, lang, id) {
     writePick(f, lang, { not: [...new Set((kept.not || []).concat(id))] });
 }
 
+// The best of several looked at (session.js nextEnglish), the others left out above: the pick from now on (`sure`: and no
+// more are looked at)
+function keep(f, lang, pick, sure) {
+    const not = (readPick(f, lang).not || []).filter(id => id !== pick.id);
+    writePick(f, lang, Object.assign({ id: pick.id, release: pick.release, match: !!pick.match, v: PICK_V, best: !!sure }, not.length ? { not } : {}));
+}
+
 // The daily download quota used up (session.js then translates instead, translate.js): until OpenSubtitles'
 // reset_time_utc, from a download that left none or one refused with 406 (the API's answer when the quota is
 // spent, with that field); an hour when the answer has no time. Not kept across restarts: the next download
@@ -317,68 +326,10 @@ function wordPairs(cues, ref) {
     return out;
 }
 
-// Pairs from timing alone, for subtitles in another language than the reference: a line's start and those of
-// its neighbours (NEAR on each side) form a pattern of pauses and speech that the reference has once, at the
-// right shift. A pair is a line whose pattern lands on reference starts (within TOL) for at least HITS of its
-// neighbours at one shift and clearly fewer at any other (a different film or a cut gets no such pairs).
-// `speed`: download time x speed = reference time (a 25 fps release of a 23.976 film: 25/23.976).
-const T = { NEAR: 8, TOL: 0.3, HITS: 9, MARGIN: 3, RANGE: 900, GRID: 0.05, WINDOW: 20, PEAKS: 6 };
-const lowerBound = (a, x) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; };
-function timingPairs(cues, ref, speed) {
-    if (!ref.length) return [];
-    const starts = ref.map(c => c.start).sort((x, y) => x - y), last = starts[starts.length - 1];
-    // which grid cells are within TOL of a reference start: a lookup per neighbour instead of a search
-    const cell = t => Math.round(t / T.GRID), hit = new Uint8Array(cell(last + T.TOL) + 2);
-    for (const t of starts) for (let c = Math.max(0, cell(t - T.TOL)); c <= cell(t + T.TOL); c++) hit[c] = 1;
-    const near = t => t >= 0 && t <= last + T.TOL && hit[cell(t)] === 1;
-    // the shifts worth trying near a line: the PEAKS most common differences between the starts of the lines
-    // around it (WINDOW) and the reference's (a second apart or more). Trying every reference line in RANGE
-    // took 4 s for a film.
-    const peaks = [], bins = Math.round(T.RANGE / 0.2), votes = new Int32Array(2 * bins + 1);
-    for (let w = 0; w < cues.length; w += T.WINDOW) {
-        votes.fill(0);
-        let j0 = 0;
-        for (let k = Math.max(0, w - T.WINDOW); k < Math.min(cues.length, w + 2 * T.WINDOW); k++) {
-            const at = cues[k].start * speed;
-            while (j0 < starts.length && starts[j0] < at - T.RANGE) j0++;
-            for (let j = j0; j < starts.length && starts[j] <= at + T.RANGE; j++) votes[bins + Math.round((starts[j] - at) / 0.2)]++;
-        }
-        const top = [];
-        for (let p = 0; p < T.PEAKS; p++) {
-            let m = -1;
-            for (let d = 0; d < votes.length; d++) if (votes[d] && (m < 0 || votes[d] > votes[m])) m = d;
-            if (m < 0) break;
-            top.push(m);
-            votes.fill(0, Math.max(0, m - 4), m + 5);
-        }
-        peaks.push(top.map(d => (d - bins) * 0.2));
-    }
-    const out = [];
-    cues.forEach((c, i) => {
-        const nb = [];
-        for (let k = Math.max(0, i - T.NEAR); k <= Math.min(cues.length - 1, i + T.NEAR); k++) if (k !== i) nb.push((cues[k].start - c.start) * speed);
-        if (nb.length < T.HITS) return;
-        const at = c.start * speed, cand = [];
-        for (const d of peaks[Math.floor(i / T.WINDOW)]) {
-            let j = lowerBound(starts, at + d - 0.6);
-            for (; j < starts.length && starts[j] <= at + d + 0.6; j++) {
-                let n = 0;
-                for (const o of nb) if (near(starts[j] + o)) n++;
-                cand.push({ b: starts[j], n });
-            }
-        }
-        const best = cand.reduce((x, y) => (!x || y.n > x.n ? y : x), null);
-        // the runner-up at another shift (reference lines less than a second apart are the same moment)
-        const second = cand.reduce((m, y) => (best && Math.abs(y.b - best.b) >= 1 ? Math.max(m, y.n) : m), 0);
-        if (best && best.n >= T.HITS && best.n >= second + T.MARGIN) out.push({ a: c.start, b: best.b, n: best.n });
-    });
-    return out;
-}
-
 // Both times move forward: the longest such chain. Drops chance matches of a common phrase ("you and me"),
 // above all from the part of the download past the captions read so far (S1E14 at 19 min: a line from
 // 27:49 matched one at 18:25).
-function chain(pairs, rate) {
+function chain(pairs) {
     const out = pairs.slice().sort((x, y) => x.a - y.a);
     const tails = [], prev = new Array(out.length);
     out.forEach((p, i) => {
@@ -390,62 +341,26 @@ function chain(pairs, rate) {
     const ch = [];
     for (let i = tails.length ? tails[tails.length - 1] : -1; i >= 0; i = prev[i]) ch.unshift(out[i]);
     // An edit is a jump between two long runs; a chance match is a run of one or two
-    return [].concat(...runs(ch, rate).filter(r => r.length >= 3));
+    return [].concat(...runs(ch).filter(r => r.length >= 3));
 }
 
-// consecutive anchors whose shift changes by at most 1.5 s, beyond what the speed (`rate`, where it is known) explains:
-// at 23.976/25 the plain difference b - a moves 1.5 s in 37 s, so any longer pause between two anchors looked like an
-// edit (Desperate Housewives S4E14, 2026-12-29), and unexplained() then dropped the run after it: the same shift
-// going on explains its lines
-function runs(pts, rate = 1) {
+// consecutive anchors whose shift changes by at most 1.5 s
+function runs(pts) {
     const out = [];
     pts.forEach((p, i) => {
-        if (i && Math.abs((p.b - p.a * rate) - (pts[i - 1].b - pts[i - 1].a * rate)) <= 1.5) out[out.length - 1].push(p);
+        if (i && Math.abs((p.b - p.a) - (pts[i - 1].b - pts[i - 1].a)) <= 1.5) out[out.length - 1].push(p);
         else out.push([p]);
     });
     return out;
 }
 
-// Timing anchors without the runs that claim reference lines another shift already explains. A line past the
-// reference read so far has its right place nowhere, so its best match is a chance one, and three in a row made a run:
-// Knives Out's Bulgarian (2026-12-24) went from -0.1 to -892.8 s at 64 min with English up to 50 min, 966 of its
-// 1,822 lines 15 min early until the next fit. Length doesn't tell (neighbouring lines share their pattern: 9 in a row
-// at a wrong speed). What does: the English that run claimed already had its lines, at the shift from before, while
-// after an edit that shift explains few. So from the longest run outwards, a run counts if under COARSE_SHARE of the
-// reference starts it claims (EXPLAIN s from its near end) have a line within 0.5 s at the last good run's shift.
-const EXPLAIN = 30;
-function unexplained(pts, rate, cues, starts) {
-    const rs = runs(pts, rate);
-    if (rs.length < 2) return pts;
-    const lines = cues.map(c => c.start).sort((x, y) => x - y);
-    const good = (from, to, p) => {
-        let n = 0, hit = 0;
-        for (let j = lowerBound(starts, from); j < starts.length && starts[j] <= to; j++) {
-            const t = p.a + (starts[j] - p.b) / rate, k = lowerBound(lines, t - 0.5);
-            n++;
-            if (k < lines.length && lines[k] <= t + 0.5) hit++;
-        }
-        return hit < COARSE_SHARE * n;
-    };
-    const mid = rs.reduce((m, r, i) => (r.length > rs[m].length ? i : m), 0), kept = [rs[mid]];
-    for (let i = mid + 1; i < rs.length; i++) {
-        const r = rs[i], k = kept[kept.length - 1];
-        if (good(r[0].b, Math.max(r[r.length - 1].b, r[0].b + EXPLAIN), k[k.length - 1])) kept.push(r);
-    }
-    for (let i = mid - 1; i >= 0; i--) {
-        const r = rs[i], end = r[r.length - 1].b;
-        if (good(Math.min(r[0].b, end - EXPLAIN), end, kept[0][0])) kept.unshift(r);
-    }
-    return [].concat(...kept);
-}
-
 // the cues moved along the anchors (download time a -> reference time b), `lag` earlier
-// (past the ends: at `rate`, else the anchors' overall speed)
-function follow(cues, pts, lag, rate) {
+// (past the ends: at the anchors' overall speed)
+function follow(cues, pts, lag) {
     if (pts.length < MIN_ANCHORS) return { anchors: pts.length, cues: null };
     // overall speed: least squares of caption time on download time
     const n = pts.length, ma = pts.reduce((x, p) => x + p.a, 0) / n, mb = pts.reduce((x, p) => x + p.b, 0) / n;
-    const speed = rate || pts.reduce((x, p) => x + (p.a - ma) * (p.b - mb), 0) / (pts.reduce((x, p) => x + (p.a - ma) ** 2, 0) || 1);
+    const speed = pts.reduce((x, p) => x + (p.a - ma) * (p.b - mb), 0) / (pts.reduce((x, p) => x + (p.a - ma) ** 2, 0) || 1);
     const map = t => {
         let lo = 0, hi = n - 1;
         if (t <= pts[0].a) return pts[0].b + (t - pts[0].a) * speed;
@@ -454,9 +369,7 @@ function follow(cues, pts, lag, rate) {
         const p = pts[lo], q = pts[hi], f = q.a > p.a ? (t - p.a) / (q.a - p.a) : 0;
         // between two runs (an edit, chain()): the nearer one's shift. The cut is at one moment, and sliding
         // from one shift to the other over the gap put the lines in it up to 38 s off (BG TELESYNC, 2026-10-19)
-        // (at the release's speed where it is known: at speed 1, lines in a gap of S4E14's were up to 6 s off)
-        const k = rate || 1;
-        if (Math.abs((q.b - q.a * k) - (p.b - p.a * k)) > 1.5) return f < 0.5 ? p.b + (t - p.a) * k : q.b + (t - q.a) * k;
+        if (Math.abs((q.b - q.a) - (p.b - p.a)) > 1.5) return f < 0.5 ? p.b + (t - p.a) : q.b + (t - q.a);
         return p.b + (q.b - p.b) * f;
     };
     const out = cues.map(c => ({ start: map(c.start) - lag, end: map(c.end) - lag, text: c.text }))
@@ -471,71 +384,106 @@ function align(cues, ref) {
     return follow(cues, chain(wordPairs(cues, ref)), CAPTION_LAG);
 }
 
-// Another language onto the reference (the file's own English, or English already lined up; for a file without English,
-// its own lines in another language: session.js stepRef) by timing, at the
-// frame-rate change a release is most commonly converted by that gives the most anchors. A fit pairs at least
-// MIN_SHARE of the download's lines that land among the reference lines read so far: lining up Nolan's "The Odyssey"
-// with The Asylum's film of the same name (2026-10-19) paired 1-2 % of them by chance (16-22 anchors), real fits
-// 58-80 %. No fit: { cues: null, misfit }, misfit when there was enough English to tell (MIN_REF lines, about
-// 10 min; the real fits worked from 60).
-const SPEEDS = [1, 25 / 23.976, 23.976 / 25, 1.001, 1 / 1.001], MIN_SHARE = 0.2, MIN_REF = 200;
-function alignTiming(cues, ref, lag = 0) {
-    if (!cues.length || !ref.length) return null;
-    // the lines that land among reference lines (within 10 s of one: after a seek the file's own cover pieces)
-    const starts = ref.map(c => c.start).sort((x, y) => x - y);
-    const among = t => { const j = lowerBound(starts, t - 10); return j < starts.length && starts[j] <= t + 10; };
-    let pts = [], rate = 1;
-    for (const s of SPEEDS) { const p = unexplained(chain(timingPairs(cues, ref, s), s), s, cues, starts); if (p.length > pts.length) { pts = p; rate = s; } }
-    const r = follow(cues, pts, lag, rate);
-    const span = r.cues ? r.cues.filter(c => among(c.start)).length : 0;
-    if (r.cues && pts.length >= MIN_SHARE * span) return r;
-    const w = wholeFilm(cues, starts, among);
-    if (w.lines >= COARSE_LINES && w.share >= COARSE_SHARE) {
-        const at = t => t * w.speed + w.shift - lag;
-        return { anchors: pts.length, speed: w.speed, from: w.shift - lag, to: w.shift - lag, share: w.share,
-            cues: cues.map(c => ({ start: at(c.start), end: at(c.end), text: c.text })).filter(c => c.end > 0), map: at };
+// Lined up by timing alone, for subtitles in another language than the reference (README "Lined up by timing"): lines
+// start where people start to talk, whatever the language and wherever a line is cut. Releases of one episode differ by
+// a speed (SPEEDS: the frame-rate changes they are converted by) and by steps where they are cut, mostly at ad breaks.
+// So at each speed the likeliest path of shifts along the download is looked for (Viterbi): each line scores by whether
+// a reference line starts where the shift puts it, against how likely that is by chance where the reference is that
+// dense; a new shift costs JUMP, a slow drift DRIFT a step. All of a stretch's lines count together, so it holds where
+// few lines are cut alike: Desperate Housewives S4E15 (2026-12-30), ION10's English against the OKKO file's Russian,
+// has 57 % of its starts on a Russian one (within 0.3 s; chance: 17 %). The fit before this one wanted 9 of 16 neighbouring
+// starts to match, found 14 such lines of 800, and the English played as downloaded, 7 s late at 3 min.
+// A score is a log-likelihood ratio, so MIN_SCORE is one bar for any length: measured 2026-12-31 on the downloads kept
+// on ruby, 281 pairs of different films or episodes got at most 5 (the fit before took 43 of them for a match), 34 of
+// the same one at least 100; with only the first 20-200 reference lines read, at most 8 against 9 and up from 60 lines
+// on, 22 and up at 200. No fit with MIN_REF lines (about 10 min) to go by: it isn't this video (misfit).
+const SPEEDS = [1, 25 / 23.976, 23.976 / 25, 1.001, 1 / 1.001], MIN_SCORE = 12, MIN_REF = 200;
+// in seconds: the grid of shifts, how far they go either way, how near a start counts; HIT the share of a right
+// download's lines expected on a start; a line further than NEAR from every reference line (not read yet) scores nothing;
+// AROUND: where the chance is worked out; SMOOTH: lines each side the exact shift is taken from
+const T = { GRID: 0.2, RANGE: 180, TOL: 0.4, HIT: 0.5, JUMP: 12, DRIFT: 2.5, NEAR: 10, AROUND: 30, SMOOTH: 25 };
+const lowerBound = (a, x) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; };
+const middle = a => a.sort((x, y) => x - y)[a.length >> 1];
+
+// what a line starting in each GRID cell of the video scores
+function startScores(starts) {
+    // (as far as shiftPath looks: its lines go up to RANGE past the last start, shifted by up to RANGE)
+    const cell = t => Math.round((t + T.RANGE) / T.GRID), n = cell(starts[starts.length - 1] + 2 * T.RANGE) + 2;
+    const hit = new Uint8Array(n), near = new Uint8Array(n), before = new Int32Array(n + 1), score = new Float32Array(n);
+    const tol = Math.round(T.TOL / T.GRID), wide = Math.round(T.NEAR / T.GRID), around = Math.round(T.AROUND / T.GRID);
+    for (const t of starts) { hit.fill(1, cell(t) - tol, cell(t) + tol + 1); near.fill(1, cell(t) - wide, cell(t) + wide + 1); }
+    for (let i = 0; i < n; i++) before[i + 1] = before[i] + hit[i];
+    for (let i = 0; i < n; i++) if (near[i]) {
+        const a = Math.max(0, i - around), b = Math.min(n, i + around + 1);
+        const chance = Math.min(0.45, Math.max(0.02, (before[b] - before[a]) / (b - a))), right = Math.max(T.HIT, chance + 0.1);
+        score[i] = hit[i] ? Math.log(right / chance) : Math.log((1 - right) / (1 - chance));
     }
-    return { anchors: pts.length, cues: null, misfit: ref.length >= MIN_REF };
+    return { score, cell };
 }
 
-// One speed and shift for the whole film, when the anchors found too few: a translation cut into lines of its own
-// has few line starts in the reference's pattern. Amélie's Bulgarian Blu-ray subtitle against the English made
-// for Ira's file (2026-11-08): 55 anchors, no fit. Lines start where speech starts, whatever the cuts, so at the
-// right speed and shift (the most common start difference) many land on a reference start: measured 2026-11-10,
-// within 0.5 s of one, Amélie's two Bulgarian subtitles 52 % and 60 % (speed 23.976/25, shift -20.8 and -1.2 s),
-// the subtitles of 9 other films kept on ruby 14-25 % against the same English.
-const COARSE_SHARE = 0.4, COARSE_LINES = 100;
-function wholeFilm(cues, starts, among) {
-    let best = { share: 0, lines: 0 };
-    for (const s of SPEEDS) {
-        const votes = new Map();
-        let lo = 0;
-        for (const c of cues) {
-            const at = c.start * s;
-            while (lo < starts.length && starts[lo] < at - 120) lo++;
-            for (let j = lo; j < starts.length && starts[j] <= at + 120; j++) {
-                const k = Math.round((starts[j] - at) / 0.2);
-                votes.set(k, (votes.get(k) || 0) + 1);
-            }
+// the best path of shifts at one speed: { score, shifts } (one per line)
+function shiftPath(lines, on, speed) {
+    const n = 2 * Math.round(T.RANGE / T.GRID) + 1, half = (n - 1) / 2, back = [];
+    let was = new Float64Array(n), now = new Float64Array(n), top = 0;
+    for (let i = 0; i < lines.length; i++) {
+        const at = on.cell(lines[i] * speed) - half, from = new Int16Array(n), jump = was[top] - T.JUMP;
+        let best = 0;
+        for (let d = 0; d < n; d++) {
+            let v = was[d], f = d;
+            if (d && was[d - 1] - T.DRIFT > v) { v = was[d - 1] - T.DRIFT; f = d - 1; }
+            if (d < n - 1 && was[d + 1] - T.DRIFT > v) { v = was[d + 1] - T.DRIFT; f = d + 1; }
+            if (jump > v) { v = jump; f = top; }
+            now[d] = v + on.score[at + d];
+            from[d] = f;
+            if (now[d] > now[best]) best = d;
         }
-        let top = 0, n = -1;
-        for (const k of votes.keys()) {
-            const v = votes.get(k) + (votes.get(k - 1) || 0) + (votes.get(k + 1) || 0);
-            if (v > n) { n = v; top = k; }
-        }
-        // the share of the lines landing among the reference read so far that start within 0.5 s of one
-        let hit = 0, lines = 0;
-        for (const c of cues) {
-            const t = c.start * s + top * 0.2;
-            if (!among(t)) continue;
-            lines++;
-            const j = lowerBound(starts, t - 0.5);
-            if (j < starts.length && starts[j] <= t + 0.5) hit++;
-        }
-        const share = lines ? hit / lines : 0;
-        if (share > best.share) best = { share, lines, speed: s, shift: top * 0.2 };
+        back.push(from);
+        top = best;
+        [was, now] = [now, was];
     }
-    return best;
+    const shifts = new Float64Array(lines.length);
+    for (let i = lines.length - 1, d = top; i >= 0; d = back[i--][d]) shifts[i] = (d - half) * T.GRID;
+    return { score: was[top], shifts };
+}
+
+function alignTiming(cues, ref, lag = 0) {
+    if (!cues.length || !ref.length) return null;
+    const starts = ref.map(c => c.start).sort((x, y) => x - y), all = cues.map(c => c.start).sort((x, y) => x - y);
+    const on = startScores(starts), last = starts[starts.length - 1];
+    let fit = null;
+    for (const speed of SPEEDS) {
+        // (lines past the reference read so far have nothing to go by: they keep the last shift)
+        const lines = all.slice(0, Math.max(1, lowerBound(all, (last + T.RANGE) / speed)));
+        const p = shiftPath(lines, on, speed);
+        if (!fit || p.score > fit.score) fit = Object.assign(p, { speed, lines });
+    }
+    if (fit.score < MIN_SCORE) return { anchors: 0, score: fit.score, cues: null, misfit: ref.length >= MIN_REF };
+    // the exact shift of each line: the middle one of the matching lines around it, within its stretch
+    const { lines, shifts, speed } = fit, exact = new Float64Array(lines.length);
+    let anchors = 0;
+    for (let a = 0, b; a < lines.length; a = b) {
+        for (b = a + 1; b < lines.length && Math.abs(shifts[b] - shifts[b - 1]) < 1.5 * T.GRID;) b++;
+        const on = [];
+        for (let i = a; i < b; i++) {
+            const t = lines[i] * speed + shifts[i], j = lowerBound(starts, t);
+            const off = [starts[j - 1], starts[j]].filter(s => s !== undefined).map(s => s - t).sort((x, y) => Math.abs(x) - Math.abs(y))[0];
+            if (Math.abs(off) <= T.TOL + T.GRID / 2) on.push({ i, shift: shifts[i] + off });
+        }
+        anchors += on.length;
+        for (let i = a, k = 0; i < b; i++) {
+            while (k < on.length && on[k].i < i) k++;
+            exact[i] = on.length ? middle(on.slice(Math.max(0, k - T.SMOOTH), k + T.SMOOTH).map(x => x.shift)) : shifts[i];
+        }
+    }
+    // download time -> video time, by the shift of the line nearest
+    const map = t => {
+        let i = Math.min(lowerBound(lines, t), lines.length - 1);
+        if (i && t - lines[i - 1] < lines[i] - t) i--;
+        return t * speed + exact[i] - lag;
+    };
+    // a line's end goes with its start, not across a step
+    const out = cues.map(c => ({ start: map(c.start), end: map(c.start) + (c.end - c.start) * speed, text: c.text })).filter(c => c.end > 0);
+    return { anchors, score: fit.score, speed, from: map(lines[0]) - lines[0], to: map(lines[lines.length - 1]) - lines[lines.length - 1], cues: out, map };
 }
 
 // TV captions: almost no lower-case letters
@@ -545,4 +493,4 @@ function shouting(cues) {
     return upper + lower > 200 && lower / (upper + lower) < 0.1;
 }
 
-module.exports = { find, search, misfit, download, downloaded, quotaOut, garbled, align, alignTiming, timingPairs, shouting, CAPTION_LAG, episodeOf, best, parseSrt, configured: () => !!creds().key };
+module.exports = { find, search, misfit, keep, download, downloaded, quotaOut, garbled, align, alignTiming, MIN_REF, shouting, CAPTION_LAG, episodeOf, best, parseSrt, configured: () => !!creds().key };
