@@ -50,8 +50,8 @@
     }
 
     // download: the same search and pick (1080p, no question), then the file is made into an MP4 to keep
-    // instead of played (download.js)
-    function start(movie, target, params, download) {
+    // instead of played (download.js). want: the resolution picked in the player's Quality menu (switchTo)
+    function start(movie, target, params, download, want) {
         var series = kindOf(movie) === 'tv';
         var back = Lampa.Controller.enabled().name, stopped = false;
         params = params || searchParams(movie);
@@ -68,7 +68,7 @@
                 timed.then(function (mbps) {
                     if (stopped) return;
                     Lampa.Loading.stop();
-                    choose(movie, target, list, back, mbps, download);
+                    choose(movie, target, list, back, mbps, download, want);
                 });
             };
             // the server's pick (the same for every device); a plain TorrServer, or a remux that can't search,
@@ -157,7 +157,7 @@
         return Promise.all([p, speed(true)]).then(function (x) {
             var found = x[0];
             if (!found || !found.list.length) return null;
-            return autoPick(found.list, movie, target, x[1], prefer && prefer.res).best;
+            return autoPick(found.list, movie, target, x[1]).best;
         });
     }
 
@@ -218,9 +218,9 @@
 
     // What plays (simplicity review 2026-10-20: Play no longer asks "Play in"): the screen's resolution, 4K only
     // where the screen has 2560+ physical pixels across, and no more than this connection carries with headroom
-    // (else it keeps stopping to buffer); the lowest found when even that is too much. prefer.res (the player's
+    // (else it keeps stopping to buffer); the lowest found when even that is too much. want (the player's
     // Quality menu) wins when that resolution was found. list: best resolution first (listOf).
-    var prefer = null, current = null;
+    var current = null;
     // AirPlay: a device that once switched to 4K for its TV (player.js) starts in 4K whenever an AirPlay screen
     // is around (the user's call 2026-10-20). Kept per device, not per profile.
     var TV4K = 'ruby_tv_4k', airplayNear = false;
@@ -238,7 +238,7 @@
         return list.filter(function (c) { return (big || c.res < 2160) && fits(c); })[0] || list[list.length - 1];
     }
 
-    function choose(movie, target, found, back, mbps, download) {
+    function choose(movie, target, found, back, mbps, download, want) {
         var list = found.list, audio = found.audio;
         streamLang = audio === 'ja' ? 'ja' : null;
         // a film not out at home yet (server/remux/pick.js notOut): whatever goes by its name is another film
@@ -253,9 +253,9 @@
             var res = function (r) { return list.filter(function (x) { return x.res === r; })[0]; };
             return play(movie, target, (res(1080) || res(720) || list[0]).best, true, found.groups);
         }
-        var c = autoPick(list, movie, target, mbps, prefer && prefer.res);
-        prefer = null;
+        var c = autoPick(list, movie, target, mbps, want);
         current = picture(movie, target, found, c, mbps);
+        if (want) current.hand = want;
         play(movie, target, c.best);
     }
     function picture(movie, target, found, c, mbps) {
@@ -270,6 +270,7 @@
             var p = picture(movie, target, found, autoPick(found.list, movie, target, x[1], current && current.res), x[1]);
             // this device's connection was too slow for more (smaller())
             if (current && current.cap) p.cap = current.cap;
+            if (current && current.hand) p.hand = current.hand;
             return p;
         });
     }
@@ -313,10 +314,10 @@
         if (opt.tv) try { localStorage.setItem(TV4K, '1'); } catch (e) {}
         var movie = current.movie;
         if (opt.audio) Lampa.Storage.set(ANIME_AUDIO, opt.audio);
-        prefer = opt.res ? { res: opt.res } : null;
-        var target = playingEpisode(movie);
+        // (another audio keeps a quality picked before it)
+        var want = opt.res || current.hand, target = playingEpisode(movie);
         Lampa.Player.close();
-        setTimeout(function () { start(movie, target); }, 300);
+        setTimeout(function () { start(movie, target, null, false, want); }, 300);
     }
     // what upgrade.js could move up to while this plays: the releases of resolutions above the one playing, up to
     // what this screen and connection take (autoPick), best first, then those that failed lately (the server hands
@@ -332,6 +333,10 @@
         // this device's connection was too slow for more (smaller()): not above that until the next Play; upgrade.js
         // measures the torrent on the home server, not this connection
         if (current.cap) top = Math.min(top, current.cap);
+        // a quality picked by hand stays, until the next Play (the user's call 2026-12-31, "stay on my pick"): on
+        // 2026-12-30 they picked 720p for its subtitles in step and were moved to a 1080p with loose ones 9 min later.
+        // After a stall took it below the pick, back up to it and no further
+        if (current.hand) top = Math.min(top, current.hand);
         Object.keys(res).map(Number).filter(function (r) { return r > current.res && r <= top; }).sort(function (a, b) { return b - a; }).forEach(function (r) {
             out = out.concat(current.groups[r] || [], current.upgrade[r] || []);
         });

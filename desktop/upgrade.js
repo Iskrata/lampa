@@ -12,7 +12,8 @@
 //   * too slow, or it couldn't be opened: that release is tried again after AGAIN_MS, doubled each time; one that
 //     can only be guessed (no subtitles to pair) isn't tried again on this page
 // A release switched away from because it stalled (swarm.js, compat.js) isn't tried again for HOLD_MS.
-// Not during AirPlay (the TV holds the stream) or near the end.
+// Not above a quality picked in the player's Quality menu (play.js better). Not during AirPlay (the TV holds the stream)
+// or near the end.
 (function () {
     var STEADY_S = 60, AHEAD_S = 45, WARM_S = 60, FAST = 0.6, MEASURE_S = 20, AGAIN_MS = 5 * 60000, HOLD_MS = 30 * 60000, END_S = 120;
     var state = null;   // { from, last, next, trying, armed: { p, release, at, until } }

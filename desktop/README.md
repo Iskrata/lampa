@@ -900,7 +900,11 @@ was the intro skip, introdb.js: S3E20's intro is 3-41 s.)
   on that page. Each try makes 60-200 s of the better release on the home server (195 s of 1080p, ~200 MB, in the
   test below). Releases that failed lately for their swarm (too slow, no peers, dead; not a fake) come in the
   server's answer as `upgrade` only (never started with or switched down to), so the upgrade can measure them again.
-  Not above the resolution `smaller()` went down to for this connection (until the next Play), not during AirPlay or
+  Not above the resolution `smaller()` went down to for this connection (until the next Play), not above one picked in
+  the player's Quality menu (`current.hand`, next episodes included, until the next Play; the user's call 2026-12-31: a
+  720p picked by hand had been left for a 1080p with looser subtitles after 9 min; checked that day in headless Chrome on
+  S3E20: picked, it played 115 s with nothing tried, and a stalled 720p gave way to another 720p; the pick taken out, the
+  1080p was tried after 64 s), not during AirPlay or
   in the last 2 min, disarmed when a switch down starts. The release moved up from is a way back if the better one
   stalls. The next episode's warm-up warms it in the release switched to.
 
