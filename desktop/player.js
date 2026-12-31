@@ -1,6 +1,6 @@
 // The player's control bar (desktop/README.md, "Player"):
 //   * Subtitles: Lampa's button is a speech-bubble icon that only appears once a stream reports subtitle
-//     tracks (with server/remux: English, Bulgarian and Russian ones). It becomes a labelled "CC" button.
+//     tracks (with server/remux: English, Bulgarian, Russian and Italian ones). It becomes a labelled "CC" button.
 //     Safari only gets them since app.min.js keeps the HLS master when it lists subtitles (README "Changes to
 //     Lampa itself"). On by default, in Settings → Player → Subtitle language (English unless chosen; those
 //     three are at the top of its list).
@@ -194,7 +194,7 @@
     }
 
     // the subtitle languages server/remux offers, first in Settings → Player → Subtitle language
-    var SUB_LANGS = { en: /english/i, bg: /bulgarian|българ/i, ru: /russian|русск/i };
+    var SUB_LANGS = { en: /english/i, bg: /bulgarian|българ/i, ru: /russian|русск/i, it: /italian/i };
 
     // a track in a language: Safari's text tracks have it, hls.js's (as Lampa lists them) only the name
     function inLang(s, code) {

@@ -7,7 +7,7 @@
 // chooses it (kept in that browser). rubySettings.open(). Active only where desktop.js is.
 (function () {
     var PIN = 'ruby_admin_pin';
-    var SUBS = { off: 'Off', en: 'English', bg: 'Bulgarian', ru: 'Russian' };
+    var SUBS = { off: 'Off', en: 'English', bg: 'Bulgarian', ru: 'Russian', it: 'Italian' };
     var LANGS = { en: 'English', bg: 'Български (Bulgarian)' };
     var ANIME = { en: 'English dub', ja: 'Japanese with English subtitles' };
 

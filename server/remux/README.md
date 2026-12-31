@@ -5,7 +5,7 @@ starts in Safari: Lampa's player just spins. This service repackages what TorrSe
 
 - **Video:** copied as is, no re-encoding.
 - **Audio:** English, converted to AAC.
-- **Subtitles:** English, Bulgarian and Russian, in that order: the file's own text subtitles as WebVTT (also
+- **Subtitles:** English, Bulgarian, Russian and Italian, in that order: the file's own text subtitles as WebVTT (also
   the ones the torrent carries as `.srt`/`.vtt` files next to the video, "Subtitle files in the torrent"), and
   from OpenSubtitles in a language the file has none in, or in place of English TV captions (ALL CAPS)
   ("Subtitles from OpenSubtitles" below); Bulgarian that neither has is translated from the English by an
@@ -869,7 +869,7 @@ What it learns goes into the release memory, so Play knows it too.
 
 **1. The file**, copied to disk (`raw-…`) by one reader, while ffmpeg follows right behind it (`source.js` `arrives`: it reads
 `/gst/src/` as always, which serves what is on disk and waits at its edge). Video copied (`hvc1` tag for HEVC). Audio, as AAC:
-the track that would play first, then English, the title's own language, Bulgarian and Russian, one of each. The
+the track that would play first, then English, the title's own language, Bulgarian, Russian and Italian, one of each. The
 file's own subtitles as WebVTT.
 The sound is what takes the time once the torrent is fast: A Silent Voice came in 106 s and its two 5.1 tracks ran at about 5
 times its length, so downloads use ffmpeg's `fast` AAC coder: 2 min of one track in 3.0 s against 6.8, and closer to the
@@ -1093,7 +1093,8 @@ sync again", Choko boko, 2026-10-24).
   master before (with `sub0`) gets OpenSubtitles' English through it (`session.js` `noOwn`). Checked with a stand-in
   TorrServer and OpenSubtitles, old and new code side by side; a real `.srt` next to a film is used as before.
 - **Language** from the words of its name that aren't the video's (`eng`, `English`, `bul`, `rus`...: the same
-  patterns as the file's own tracks); a name with no letters left (`<video>.srt`, `2.srt`) is English. One per
+  patterns as the file's own tracks; `it` only as the name's last word, flags like `forced` aside, so "As It Was.srt"
+  isn't Italian); a name with no letters left (`<video>.srt`, `2.srt`) is English. One per
   language the file has none inside: a full one before a forced one, plain before SDH (`SDH`, `HI`, `CC`).
 - **Then they are the file's own:** subtitle `sub<k>` like an embedded one, but read whole at once from
   TorrServer (UTF-8, else Windows-1251 for Bulgarian/Russian and Windows-1252 otherwise), not from ffmpeg's
@@ -1129,7 +1130,8 @@ shift and speed picked 25/23.976 at -25 s (median error 73 s). Per window it fai
 Music and effects under the dialogue score like speech. It needs a real speech detector (a neural VAD, a
 dependency this service doesn't have).
 
-**Bulgarian and Russian** (2026-10-19), for a file without its own in that language. Searched (free) as soon as
+**Bulgarian, Russian and Italian** (2026-10-19; Italian since 2026-12-31, the user's request: checked with A Silent Voice's
+Crunchyroll copy, whose own Italian lines came at the English ones' times), for a file without its own in that language. Searched (free) as soon as
 the master is asked for, by the same hash and title; the master waits up to 8 s for the answers and lists a
 track per language found. Downloaded (quota) only when someone picks the track. Of the same release as an
 English download that was lined up, it follows the same map; otherwise it's lined up by timing (below).

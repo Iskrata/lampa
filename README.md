@@ -62,7 +62,7 @@ with seeking, English subtitles (on by default, with a labelled Subtitles button
 re-encoded, so it's light on the server.
 
 **Download for offline.** A Download button on title pages: the server makes the film or episode into
-one MP4 (video as is, AAC audio, English/Bulgarian/Russian subtitles inside), and the button shows how far
+one MP4 (video as is, AAC audio, English/Bulgarian/Russian/Italian subtitles inside), and the button shows how far
 it is. Then "Save to this device": on an iPhone it goes to Files and plays there without a connection.
 Needs [`server/remux`](server/remux/README.md).
 

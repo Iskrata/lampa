@@ -584,7 +584,7 @@ class Session {
         });
     }
 
-    // The subtitle tracks, English, Bulgarian, Russian: the file's own (`sub<k>`, k its place in m.subs) and,
+    // The subtitle tracks, English, Bulgarian, Russian, Italian: the file's own (`sub<k>`, k its place in m.subs) and,
     // in a language it has none in, the one from OpenSubtitles (`os<lang>`), else one translated from the English
     // (`mt<lang>`, translate.js; osOff). Ids, not places in this list, go into the playlists: OpenSubtitles may
     // answer after the master was made.

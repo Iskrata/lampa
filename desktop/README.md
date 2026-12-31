@@ -507,8 +507,8 @@ Settings → Interface → "Pick torrents for me" turns all of this off.
 For watching offline, mostly on iPhones (the user's call, 2026-10-20). Title pages get a **Download** button
 after Play, on computers and phones where the remux service is on (`torrserver_gts`), not on TVs. The
 server finds the copy and makes the file (`server/remux/README.md`, "Downloads"): one MP4 with the video as is, the
-audio in English plus the title's own language, Bulgarian and Russian where the copy has them, and
-English/Bulgarian/Russian subtitles inside. On an iPhone, Safari saves it to Files → Downloads, and it plays
+audio in English plus the title's own language, Bulgarian, Russian and Italian where the copy has them, and
+English/Bulgarian/Russian/Italian subtitles inside. On an iPhone, Safari saves it to Files → Downloads, and it plays
 there or in the TV app without Lampa or a connection; both list the audio and subtitle tracks.
 
 1. **Download** asks the server for the title (`POST /gst/download`), and that's all: no loading screen, no question. The button says
@@ -1217,7 +1217,7 @@ decides.
   line before and after).
 - **Subtitles on by default, in the profile's language.** `player.js` sets Lampa's defaults for Settings →
   Player → Subtitles (`subtitles_start` on, `subtitles_lang` `en`), so a profile that changes them there keeps
-  its choice. English, Bulgarian and Russian (what the remux service offers) are at the top of that list, and
+  its choice. English, Bulgarian, Russian and Italian (what the remux service offers) are at the top of that list, and
   the track in the chosen language comes on, else English, else the first. hls.js tracks reach Lampa with
   only a name, so the language is read from it ("Bulgarian"); Safari's have the language code.
   Lampa itself only switches on tracks the browser reports (Safari); with hls.js (Chrome) it lists them and

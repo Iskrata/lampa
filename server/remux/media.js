@@ -1,4 +1,4 @@
-// What to play from one torrent file: streams picked (video, English audio, English/Bulgarian/Russian text
+// What to play from one torrent file: streams picked (video, English audio, English/Bulgarian/Russian/Italian text
 // subtitles), the segment plan (cut at keyframes from the file's own index: Matroska Cues or the MP4 moov,
 // else every SEGMENT_S), and the ffmpeg arguments that turn it into fragmented MP4 a browser plays (video copied,
 // audio AAC unless it already is).
@@ -16,9 +16,9 @@ const HEAD_MARGIN = 1 << 20;   // kept past the probe's read of the file's start
 const TEXT_SUBS = new Set(['subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']);
 // a stream in a language (ISO 639-1), matched against the 2- and 3-letter tags and track titles
 const LANGS = { en: /^(en|eng)$|english/i, ja: /^(ja|jpn)$|japanese/i, bg: /^(bg|bul)$|bulgarian|българск/i,
-    ru: /^(ru|rus)$|russian|русск/i };
-// the subtitle languages offered, in the order the player lists them
-const SUB_LANGS = ['en', 'bg', 'ru'];
+    ru: /^(ru|rus)$|russian|русск/i, it: /^(it|ita)$|italian/i };
+// the subtitle languages offered, in the order the player lists them (Italian since 2026-12-31, the user's request)
+const SUB_LANGS = ['en', 'bg', 'ru', 'it'];
 const inLang = (s, lang) => !!LANGS[lang] && (LANGS[lang].test((s.tags && s.tags.language) || '') || LANGS[lang].test((s.tags && s.tags.title) || ''));
 const english = s => inLang(s, 'en');
 const subLang = s => SUB_LANGS.find(l => inLang(s, l));
@@ -39,7 +39,7 @@ function ffprobe(url) {
 }
 
 // a track's language as ISO 639-1 ("ger", "deu" and "de" are one), '' when it doesn't say
-const TITLED = { en: LANGS.en, ja: LANGS.ja, bg: LANGS.bg, ru: LANGS.ru };
+const TITLED = { en: LANGS.en, ja: LANGS.ja, bg: LANGS.bg, ru: LANGS.ru, it: LANGS.it };
 function langOf(s) {
     const tag = ((s.tags && s.tags.language) || '').trim(), title = (s.tags && s.tags.title) || '';
     const named = Object.keys(TITLED).find(l => TITLED[l].test(title));
@@ -81,12 +81,19 @@ function keepAudio(streams, lang, original) {
 
 // Subtitle files that come with the torrent (sidecar.js), one per language the file has none inside: a full one
 // before a forced one, plain before SDH. `sidecar` is the torrent file's id; they have no stream `index`. A name
-// with no language in it ("<video>.srt") is English.
+// with no language in it ("<video>.srt") is English. "it" is Italian only at the name's end ("Film.it.srt",
+// "Film.it.forced.srt"), not in an episode's title ("As It Was.srt").
+const FLAG = /^(forced|sdh|hi|cc|full|\d+)$/;
+function fileLang(words) {
+    const last = words.filter(w => !FLAG.test(w)).pop();
+    const lang = SUB_LANGS.find(l => words.some(w => LANGS[l].test(w) && (w !== 'it' || w === last)));
+    return lang || (words.some(w => /\p{L}/u.test(w)) ? null : 'en');
+}
 async function sidecars(hash, index, inside) {
     const found = (await sidecar.files(hash, index).catch(e => { console.error(`sidecar ${hash.slice(0, 8)}:${index}: ${e.message}`); return []; }))
         .map(f => ({ sidecar: f.id, tags: { title: '' }, disposition: { forced: f.words.includes('forced') ? 1 : 0 },
             sdh: f.words.some(w => /^(sdh|hi|cc)$/.test(w)),
-            lang: SUB_LANGS.find(l => f.words.some(w => LANGS[l].test(w))) || (f.words.some(w => /\p{L}/u.test(w)) ? null : 'en') }));
+            lang: fileLang(f.words) }));
     return SUB_LANGS.filter(l => !inside.some(s => s.lang === l)).map(l => found.filter(f => f.lang === l)
         .sort((x, y) => forced(x) - forced(y) || x.sdh - y.sdh)[0]).filter(Boolean);
 }
@@ -160,7 +167,7 @@ async function load(hash, index, lang, original) {
     if (!video) throw new Error('no video stream');
     if (!PLAYABLE_VIDEO.has(video.codec_name)) throw new Error('video codec not playable in a browser: ' + video.codec_name);
     const audio = pickAudio(streams, lang, original), kept = keepAudio(streams, lang, original);
-    // English first (subtitle 0 is the one OpenSubtitles' are lined up with), then Bulgarian, Russian.
+    // English first (subtitle 0 is the one OpenSubtitles' are lined up with), then Bulgarian, Russian, Italian.
     // A "forced" track has only the lines for speech in another language: left out where the language has a
     // full one (TYSON S01 by TBK lists English Forced first, and the player showed it: empty, 2026-10-20)
     const text = streams.filter(s => s.codec_type === 'subtitle' && TEXT_SUBS.has(s.codec_name) && subLang(s) && !signs(s) && !commentary(s))
@@ -257,4 +264,4 @@ function ffmpegArgs(m, start, opts) {
 // the WebVTT files ffmpeg writes from segment-run `n` in `dir`: one per subtitle inside the file, null for a sidecar
 const subFiles = (m, dir, n) => m.subs.map((s, k) => s.sidecar == null ? path.join(dir, `sub${k}-${n}.vtt`) : null);
 
-module.exports = { load, ffmpegArgs, seekTime, subFiles, pickAudio, keepAudio, audioLangs, langOf, SUB_LANGS };
+module.exports = { load, ffmpegArgs, seekTime, subFiles, pickAudio, keepAudio, audioLangs, langOf, fileLang, SUB_LANGS };

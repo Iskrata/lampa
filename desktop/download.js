@@ -46,7 +46,7 @@
     var names = null;
     function language(code) {
         try { names = names || new Intl.DisplayNames(['en'], { type: 'language' }); return names.of(code); }
-        catch (e) { return { en: 'English', bg: 'Bulgarian', ru: 'Russian', ja: 'Japanese' }[code] || code; }
+        catch (e) { return { en: 'English', bg: 'Bulgarian', ru: 'Russian', it: 'Italian', ja: 'Japanese' }[code] || code; }
     }
     // one entry per language: it can have two tracks (the file's own subtitles and a second one)
     function languages(codes) {

@@ -3,7 +3,7 @@
 // storage key torrserver_gts), so Lampa needs no changes. Serve it at <torrserver url>/gst/:
 //   GET /gst/echo                                  -> JSON (Lampa checks this before using /gst/)
 //   GET /gst/<hash>/master.m3u8?index=<file>[&lang=ja] -> HLS master (video + audio in that language, English by
-//                                                     default + English/Bulgarian/Russian subtitles, English on by
+//                                                     default + English/Bulgarian/Russian/Italian subtitles, English on by
 //                                                     themselves when the audio isn't English); with
 //                                                     &tmdb=&kind=movie, 409 when the video's length says it is
 //                                                     another film of that name (pick.js sameFilm); with &strict=1,
@@ -102,7 +102,7 @@ async function swarm(hash) {
     return `peers ${t.active_peers || 0}/${t.total_peers || 0}, ${((t.download_speed || 0) / 1e6).toFixed(1)} MB/s`;
 }
 
-const LANG_NAMES = { en: 'English', bg: 'Bulgarian', ru: 'Russian' };
+const LANG_NAMES = { en: 'English', bg: 'Bulgarian', ru: 'Russian', it: 'Italian' };
 
 // Which player asks: two devices on one film are told apart by it (session.js viewers). Each tab names itself in the
 // stream's address (`who`, desktop/play.js); without it (a page from before 2026-12-25) the address it comes from and its
@@ -126,7 +126,7 @@ function master(s, who, tv) {
     // the menu shows NAME, which must be unique; the player picks by LANGUAGE (desktop/player.js)
     const names = new Set();
     tracks.forEach((t, k) => {
-        let name = LANG_NAMES[t.lang] + (t.title && !/^(english|bulgarian|russian)$/i.test(t.title) ? ` (${t.title.replace(/"/g, '')})` : '');
+        let name = LANG_NAMES[t.lang] + (t.title && !/^(english|bulgarian|russian|italiano?)$/i.test(t.title) ? ` (${t.title.replace(/"/g, '')})` : '');
         for (let i = 2; names.has(name); i++) name = `${LANG_NAMES[t.lang]} ${i}`;
         names.add(name);
         const first = tracks.findIndex(x => x.lang === t.lang) === k;

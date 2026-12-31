@@ -1,5 +1,5 @@
 // Downloads (server/remux/README.md "Downloads"): a film or an episode made into an MP4 that an iPhone keeps and plays
-// offline (Files, TV app): the audio tracks worth having (English first) and English/Bulgarian/Russian subtitles inside.
+// offline (Files, TV app): the audio tracks worth having (English first) and English/Bulgarian/Russian/Italian subtitles inside.
 //   0. The copy: what Play would start (pick.js), in 1080p, else 720p, else 4K. Each is opened and looked at before it is
 //      taken (this film, this audio, video a phone plays); one that isn't it, sends nothing or crawls gives way to the next.
 //   1. Its file is copied to disk (raw), and ffmpeg follows right behind (source.js arrives): video copied, audio made AAC
@@ -45,7 +45,7 @@ const OTHER_MAX = 4;
 // Silent Voice was 10.2 GB from 74 seeders at 2.5 MB/s, its second 2.4 GB from 268 (2026-12-31)
 const HEAVY = 8e9;
 const TRIED = { 1080: 7, 720: 4, 2160: 3 };
-const ISO3 = { en: 'eng', bg: 'bul', ru: 'rus' }, TRACK = { en: 'English', bg: 'Bulgarian', ru: 'Russian' };
+const ISO3 = { en: 'eng', bg: 'bul', ru: 'rus', it: 'ita' }, TRACK = { en: 'English', bg: 'Bulgarian', ru: 'Russian', it: 'Italian' };
 
 const dir = cfg.downloads;
 const jobs = new Map();          // id -> job
@@ -409,7 +409,7 @@ function fetchRaw(j, c, patient) {
     return { done, end };
 }
 
-// The tracks for this video: { file, id, lang, title }, English, Bulgarian, Russian. One of each: an iPhone's menu shows only the
+// The tracks for this video: { file, id, lang, title }, in the order of SUB_LANGS. One of each: an iPhone's menu shows only the
 // language, so a second English one would be a second "English". For the hard of hearing only when there is no other
 async function subtitles(j, s, work) {
     // the file's own English first: TV captions (ALL CAPS) send for better ones, which are then fitted to them
