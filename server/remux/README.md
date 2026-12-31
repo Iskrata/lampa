@@ -973,7 +973,10 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
   this file (hash match), then the same source (WEB / DVD / Blu-ray / TV: timings and cuts differ) and
   release tags (service, codec, resolution, group), not for the hearing impaired, most downloaded. Only
   tags count: the show's and episode's words are in most names, and with them S1E12's DVD rips beat the
-  WEB rip.
+  WEB rip. **In place of TV captions it is the other way round** (`f.captions`, since 2026-12-31): a disc's first, then
+  a broadcast's, a WEB release's last ("In place of TV captions" below), and one that is itself ALL CAPS is skipped
+  (KONTRAST's of Desperate Housewives S3: every pick there had been the captions once more). Picks from before are made again when the file
+  is next opened: one download each.
   A subtitle whose own data (`feature_details`) or release name (`S01E24`, `1x24`, "124 - <title>") names
   another episode is left out, hash match or not, and a kept pick like that is picked again (`otherEpisode`).
   Found 2026-10-20: Friends S01E01 in the S01-S10 Silence pack (1a6558e5, file 68) got the hash match "124 -
@@ -1023,18 +1026,25 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
 - **Lined up** with the file's own captions, which are in step with the video, **by their words**: both are
   transcripts of the same dialogue, so a run of 3 words found in exactly one caption anchors that moment.
   Anchors must move forward in both files (the longest such chain), and only runs of 3+ anchors whose shift
-  changes by at most 1.5 s count (a chance match of a phrase said twice is a run of one). The shift is
-  followed from anchor to anchor, so a different speed and edits are covered; past the last anchor, the last
-  shift at the anchors' overall speed; 0.25 s earlier than the captions (they come up that late: on 37 s of
-  S1E12 the speech energy lined up best with them shifted 0.25 s). From 20 caption lines (about a minute),
-  again every 40 more.
+  changes by at most 1.5 s count (a chance match of a phrase said twice is a run of one). **A line gets the middle
+  shift of the 20 anchors each side of it** (since 2026-12-31; before, the shift was followed from anchor to
+  anchor), at the speed of `SPEEDS` that explains the anchors best, within its stretch between two cuts. A cut has to
+  save 10 s over the lines after it (`stretches`): S4E15's captions are 1.2 s late for seven lines at 14:00
+  and then on time again, and that is no cut. No constant lag any more: it was 0.25 s (from 37 s of S1E12), but S4E15's and S4E13's captions
+  are at -0.02 and 0.01 s from the speech in the middle (64 and 99 lines). From 20 caption lines (about a minute),
+  again every 10 more: a player keeps a line as first given, so a cut has to be found before it asks. Played back from
+  the recorded captions with ffmpeg 80 s ahead (it reads 30 segments ahead), 0.4 % of S4E13's lines go out more than 0.5 s from where
+  they end up; every 40 and with none ahead, 26 %. One fit takes 30 ms.
+  - **No wrong ones** (2026-12-31): 1,285 pairs of captions and another episode's download, with the first 20 to all of the
+    captions read: at most 3 anchors, 8 are needed. Right ones have 15-17 with 20 captions. None with 200
+    captions read: the next download is looked at, up to 2, and the captions stay until one fits.
   - **Why not one shift:** the first version found one shift and speed (overlap of "someone is talking" on
     a 0.2 s grid, from 60 lines). S1E14's WEB rip ("...WEBRip.x264-ION10") runs 25/23.976 fast, and on top of
     that its shift moves 12.0 -> 10.7 s, jumps to 12.4 s at 11 min and to 6.4 s at 14:40 (about 5 s of footage
     the Amazon file doesn't have): up to 4 s off ("the subs are a bit out of sync", 2026-10-18). S1E13's DVD
     rip got no fit at all and kept its captions. Broadcast captions run back to back, so "someone is talking"
     is on almost all the time and many shifts score alike.
-  - **Checked 2026-10-18** on the real files from the home server, lining up with every other caption line and
+  - **Checked 2026-10-18** (the fit from anchor to anchor) on the real files from the home server, lining up with every other caption line and
     measuring on the lines it never saw: S1E14 WEB rip median error 0.04 s, 90 % within 0.10 s, worst 1.1 s;
     S1E12 DVD rip median 0.32 s, 90 % within 1.0 s; S1E13 DVD rip median 0.38 s, 90 % within 1.2 s (DVD
     subtitles reword lines, and part of that is the measurement's own noise). End to end through the service
@@ -1068,11 +1078,25 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
   Opened for the first time the lines come in as it plays: S4E15 played so (stand-in downloads) changes to BNVST at 220
   Russian lines, 12.8 min, with no line doubled or lost there. At 200 lines the close ones score 0.36-0.59 per line (three
   pairs of S4E15/16), ION10 0.11; at 100 one of them was at 0.19, so not sooner.
-- **In place of TV captions the score can't tell a loose download** (2026-12-31, not solved). S4E15's AMZN copy
-  (`363e31e3:14`) against the speech in a few minutes of it: its own captions are over 0.5 s off on 34 % of lines, and ION10, made from the same
-  captions, copies that (42 %; 9 % over 1 s) and scores best against them (0.27 per line). BNVST scores 0.10 and is the
-  tighter one: lined up by timing instead of words, 25 % over 0.5 s, 2 % over 1 s, and most of what is left is
-  `CAPTION_LAG` (median -0.39 s). One episode, 59 lines: too little to change the pick or the lag on.
+- **In place of TV captions: not a WEB release's, and not line by line** (2026-12-31). TV captions come up to a second early or
+  late, each line its own way, and ION10's WEBRips are made from them. So the AMZN copies of Desperate Housewives S4
+  (`363e31e3`) looked fitted (0 % of lines over 0.5 s from the captions) and were off all the same. A DVD's or a broadcast's subtitles were timed on
+  their own, but following the captions line by line put the captions' errors onto those too. Lines against the
+  speech (whisper's word times, first three words of a line), over 0.5 s / over 1 s off:
+
+  | | S4E15, 13-17 min | S4E13, 7-11 and 25-29 min |
+  |---|---|---|
+  | the file's captions | 34 % / 14 % | 27 % / 11 % |
+  | ION10, line by line (until now) | 42 % / 9 % | 33 % / 7 % |
+  | ION10, middle shift | 36 % / 17 % | 24 % / 9 % |
+  | DVD (S4E15), HDTV (S4E13), line by line | 44 % / 12 % | 36 % / 8 % |
+  | **the same, middle shift** | **5 % / 0 %** | **5 % / 1 %** |
+
+  Through the service on ruby, the lines a player is given the first time: S4E15 2 % / 0 % (59 lines), S4E13 3 % / 0 % (61, 7-11 min).
+  Each download against the speech with only its own shift taken out says the same of S2E10, S2E11, S2E13 and S3E20:
+  ION10 and KONTRAST 18-39 % over 0.5 s, the DVD ones 3-18 %. Not measured in other shows. The timing score can't choose here: it is highest for
+  the download made from the captions. Where a whole stretch of the captions is off, so is what is lined up with them (S1E18,
+  `a0191e41:18`: at least 0.6 s early at 7-11 min).
 - With no lines in the file to line up with, a hash match is used as it is, and otherwise the best guess as it is. That
   guess is often far off: another release's timing ("Subtitle files in the torrent" below: 108 s by 40 min).
   Lining it up with the speech in the audio instead was tried on 2026-10-24 and doesn't work with a loudness
@@ -1119,7 +1143,7 @@ sync again", Choko boko, 2026-10-24).
 - **Checked 2026-10-24** with a local service against ruby's TorrServer, on S1E22: the master lists English as
   `sub0`, the captions were found to be ALL CAPS, and the ION10 download was lined up with them: 626 anchors,
   speed 0.9496, shift 12.2 -> -114.7 s. "Obviously." at 35:01.60 against the captions' 35:01.77 (0.25 s earlier
-  on purpose, `CAPTION_LAG`). The Bulgarian (DVD, "1x22 - Goodbye For Now") got 69 anchors by timing and no fit
+  on purpose, until 2026-12-31). The Bulgarian (DVD, "1x22 - Goodbye For Now") got 69 anchors by timing and no fit
   ("not this video"): that file has no Bulgarian track.
 
 **Lining up with the audio** (tried 2026-10-24, not built). With no subtitles in the file or the torrent, the only
@@ -1157,8 +1181,9 @@ release is commonly converted by (1, 25/23.976 and back, 1.001 and back) every s
 3 min (0.2 s steps), and the best path through them is found (Viterbi): a line scores by how close a start of the reference is
 against how often one is there by chance, a drift costs little, a jump (an edit, an advert break) costs 12, about as
 much as a dozen well-placed lines bring. The speed with the best score wins; a line's exact shift is the middle one of the
-matching lines around it. A fit needs a score of 12. From 20 lines, again every 40 more (45-89 ms for an
-episode, the old way 161 ms). Why not the pattern of each line's 16 neighbours as before (2026-10-19): releases that cut
+matching lines around it. A fit needs a score of 12. From 20 lines, again every 40 more, and each time the English it is lined up with is
+fitted again (since 2026-12-31: that has all its lines from its first fit on, so this ran once, at 20 captions, and a
+later cut was missed: 5.7 s off at the end of S4E13). 45-89 ms for an episode, the old way 161 ms. Why not the pattern of each line's 16 neighbours as before (2026-10-19): releases that cut
 their lines differently share too few of them. ION10's S4E15 has 57 % of its starts within 0.3 s of a Russian one (17 % by
 chance) and five steps of about 5 s at the advert breaks: 14 anchors, no fit. The old way also took 43 of 281 pairs of
 unrelated subtitles for a fit.
@@ -1174,8 +1199,7 @@ unrelated subtitles for a fit.
     5 min past the English read. With 30 s cut and 12 s put in: no line over 1.5 s off.
   - Not measured again: the two Odysseys below (their files aren't kept).
 - **Between two runs** (an edit: a shift jump of more than 1.5 s) a line now takes the nearer run's shift
-  instead of sliding from one to the other over the gap (that put lines up to 38 s off below). The word fit's; its
-  numbers above were measured before.
+  instead of sliding from one to the other over the gap (that put lines up to 38 s off below).
 - **No fit**: with 200+ reference lines (about 10 min) read, it isn't this video: the track shows no lines (log: "not
   this video") and the next download is tried (above); with fewer, as it is until the next try.
 - **Measured 2026-10-19, the old way** (scratch scripts, srt files from OpenSubtitles and the file's own English extracted

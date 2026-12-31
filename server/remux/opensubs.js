@@ -2,12 +2,13 @@
 // for a file whose own are TV captions (ALL CAPS, cut into 1-2 s pieces) or that has none, and Bulgarian and
 // Russian ones for a file without its own. Downloads cost quota (OpenSubtitles counts them per account per
 // day), so each is made once, only when wanted, and kept in cfg.subs for everyone.
-//   search({ hash, index, url, size, tmdb, kind, name }, lang) -> { id, release, match } | null
+//   search({ hash, index, url, size, tmdb, kind, name, captions }, lang) -> { id, release, match } | null
+//     (captions: it replaces the file's own TV captions)
 //   misfit(f, lang, id): that pick doesn't line up with this file: the next search() picks another; keep(f, lang, pick):
 //     the best of those looked at
 //   download(pick) -> cues; find(f, lang, pick?) -> { cues, id, release, match } | null: both, past garbled ones
 //   align(cues, ref) -> { cues, anchors, speed, from, to } | null: moved onto the file's own captions' timing
-//   alignTiming(cues, ref, lag) -> the same and its score, or { cues: null, score, misfit }: another language, by the
+//   alignTiming(cues, ref) -> the same and its score, or { cues: null, score, misfit }: another language, by the
 //     lines' timing
 'use strict';
 const fs = require('fs');
@@ -114,19 +115,26 @@ const CAM = /\b(cam|hdcam|camrip|ts|hdts|telesync|tc|telecine)\b/i;
 // Without this, trusted + most downloaded won (FoV, then BNVST). Picks made before the rules of `v` PICK_V
 // (2: this one; 3: accents, subtitles in parts) are made again.
 const WEB_UNNAMED = 20, PICK_V = 3;
+// A file with TV captions inside (f.captions) wants the opposite of its own source: a WEB release's subtitles are
+// made from those same captions and come as early and late as they do, whatever they are lined up by. Those of a DVD
+// or of the broadcast were timed on their own, and the captions' words line them up with this video (align). Above
+// all of a WEB release's tags together; a disc's before a broadcast's, which are typed up by viewers. Measured
+// 2026-12-31: README "In place of TV captions".
+const CAPTIONED = { dvd: 60, bluray: 60, tv: 50 };
 
 // the subtitle most likely to fit this file: the same file (hash) first, then the same title, not in parts,
 // the same source (WEB vs DVD timings and cuts differ) and tags, not from a cinema copy, not for the hearing
 // impaired ([door slams]), then the most downloaded. In parts (CD1, CD2): only the first is downloaded, and it
 // covers one part of the film: Amélie's Bulgarian "le fabuleux destin dam" (2 CDs, 9,646 downloads) ended at
 // 1:00:43 of the 2-hour film, and was then not fitted at all (2026-11-08, Ira).
-function best(list, name) {
+function best(list, name, captions) {
     const file = path.basename(name || ''), mine = tags(file), src = source(file);
     const title = new Set(titleWords(file.replace(/[._]/g, ' ')) || []);
     const other = r => { const w = titleWords(r); return !!(title.size && w && w.some(x => !title.has(x))); };
     const score = a => (a.moviehash_match ? 1000 : 0) +
         (other(a.release) ? -100 : 0) + (a.files.length > 1 ? -100 : 0) + (CAM.test(String(a.release).replace(/[._-]/g, ' ')) && !CAM.test(file.replace(/[._-]/g, ' ')) ? -30 : 0) +
-        (src && source(a.release) === src ? 40 : 0) + (!src && source(a.release) === 'web' ? WEB_UNNAMED : 0) +
+        (captions ? CAPTIONED[source(a.release)] || 0 :
+            (src && source(a.release) === src ? 40 : 0) + (!src && source(a.release) === 'web' ? WEB_UNNAMED : 0)) +
         [...tags(a.release)].filter(w => mine.has(w)).length * 10 +
         (a.hearing_impaired ? -15 : 0) + (a.from_trusted ? 5 : 0) + Math.log10(1 + (a.download_count || 0));
     return list.filter(s => s.attributes.files && s.attributes.files.length)
@@ -168,7 +176,8 @@ async function search(f, lang) {
         const kept = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
         if (kept.id) {
             const why = otherEpisode(kept, ep) ? 'another episode' : garbledIds().has(kept.id) ? 'garbled text' :
-                not.has(kept.id) ? 'not this video' : kept.v !== PICK_V && !kept.match ? 'from older rules' : null;
+                not.has(kept.id) ? 'not this video' :
+                (kept.v !== PICK_V || !!kept.captions !== !!f.captions) && !kept.match ? 'from older rules' : null;
             if (!why) return kept;
             console.log(`opensubtitles: ${f.hash.slice(0, 8)}:${f.index} ${lang} kept pick "${kept.release}" is ${why}: picking again`);
         }
@@ -181,10 +190,10 @@ async function search(f, lang) {
     const found = await request(API, '/subtitles?' + qs, {});
     const bad = garbledIds();
     const id = x => x.attributes && x.attributes.files && x.attributes.files[0] && x.attributes.files[0].file_id;
-    const pick = best((found.data || []).filter(x => !otherEpisode(x.attributes || {}, ep) && !bad.has(id(x)) && !not.has(id(x))), f.name);
+    const pick = best((found.data || []).filter(x => !otherEpisode(x.attributes || {}, ep) && !bad.has(id(x)) && !not.has(id(x))), f.name, f.captions);
     if (!pick) console.log(`opensubtitles: nothing ${not.size ? `left (${not.size} not this video) ` : ''}for ${qs}`);
     const a = pick && pick.attributes;
-    const out = pick ? { id: a.files[0].file_id, release: a.release, match: !!a.moviehash_match, v: PICK_V } : null;
+    const out = pick ? { id: a.files[0].file_id, release: a.release, match: !!a.moviehash_match, v: PICK_V, ...(f.captions && { captions: true }) } : null;
     // nothing found is asked again next time: subtitles get uploaded after a release
     if (out) writePick(f, lang, Object.assign({}, out, not.size ? { not: [...not] } : {}));
     return out;
@@ -283,6 +292,12 @@ async function find(f, lang, pick) {
         if (i || !pick) pick = await search(f, lang);
         if (!pick) return null;
         const cues = await download(pick);
+        if (f.captions && shouting(cues)) {
+            // the captions once more, nothing gained (KONTRAST's WEBRips of Desperate Housewives S3)
+            console.log(`opensubtitles: ${f.hash.slice(0, 8)}:${f.index} ${lang} "${pick.release}" (${pick.id}) is TV captions too: trying the next`);
+            misfit(f, lang, pick.id);
+            continue;
+        }
         if (!garbled(cues, lang)) return Object.assign({ cues }, pick);
         const bad = garbledIds().add(pick.id);
         fs.mkdirSync(cfg.subs, { recursive: true });
@@ -294,16 +309,17 @@ async function find(f, lang, pick) {
 
 // The downloaded lines moved onto the file's own captions, which are in step with the video. Both are
 // transcripts of the same dialogue, so their words line them up: a run of 3 words found in exactly one caption
-// anchors that moment (download time -> caption time, each at the run's place within its line). The shift is
-// followed from anchor to anchor, which also covers a different speed and edits: S1E14's WEB rip (checked
-// 2026-10-18 against 382 anchors) runs 25/23.976 fast, and on top of that its shift moves 12.0 -> 10.7 s, jumps
-// to 12.4 s at 11 min and to 6.4 s at 14:40 (about 5 s of footage the Amazon file doesn't have). One shift and
-// speed for the whole episode (the first version: overlap of "someone is talking" on a 0.2 s grid) was up to
-// 4 s off there, and found none for S1E13, which kept its captions. Chance matches of a phrase said twice
-// are dropped (anchors()). Past the last anchor: the last shift, at
-// the anchors' overall speed. Captions come up about CAPTION_LAG late (on 37 s of S1E12 the speech lined up
-// best with them 0.25 s earlier), so the result is that much earlier.
-const CAPTION_LAG = 0.25, MIN_ANCHORS = 8;
+// anchors that moment (download time -> caption time, each at the run's place within its line). Chance matches
+// of a phrase said twice are dropped (chain()). A single caption is no measure of when a line is said, though: TV
+// captions come up to a second early or late, each its own way. So a line gets the middle shift of the anchors
+// around it (AROUND each side) and keeps its own place within that; until 2026-12-31 the shift was followed from
+// anchor to anchor, which gave every download the captions' own jitter (S4E15: README "In place of TV captions").
+// Seven captions in a row 1.2 s late, then on time again (S4E15 at 14:00), are no cut either: a new shift has to
+// save more than STEP seconds over its lines, each counted up to FAR (stretches()).
+// Speeds (SPEEDS) and edits are covered: S1E14's WEB rip runs 25/23.976 fast, and on top of that its shift moves
+// 12.0 -> 10.7 s, jumps to 12.4 s at 11 min and to 6.4 s at 14:40 (about 5 s of footage the Amazon file doesn't
+// have; 2026-10-18, 382 anchors). At a cut: the shift of the nearer anchor.
+const MIN_ANCHORS = 8, AROUND = 20, STEP = 10, FAR = 1.5;
 
 const spoken = s => (String(s).toLowerCase().replace(/<[^>]+>/g, ' ').replace(/^[a-z .']{2,25}:/gm, ' ').match(/[a-z0-9']+/g)) || [];
 
@@ -355,34 +371,60 @@ function runs(pts) {
     return out;
 }
 
-// the cues moved along the anchors (download time a -> reference time b), `lag` earlier
-// (past the ends: at the anchors' overall speed)
-function follow(cues, pts, lag) {
-    if (pts.length < MIN_ANCHORS) return { anchors: pts.length, cues: null };
-    // overall speed: least squares of caption time on download time
-    const n = pts.length, ma = pts.reduce((x, p) => x + p.a, 0) / n, mb = pts.reduce((x, p) => x + p.b, 0) / n;
-    const speed = pts.reduce((x, p) => x + (p.a - ma) * (p.b - mb), 0) / (pts.reduce((x, p) => x + (p.a - ma) ** 2, 0) || 1);
-    const map = t => {
-        let lo = 0, hi = n - 1;
-        if (t <= pts[0].a) return pts[0].b + (t - pts[0].a) * speed;
-        if (t >= pts[hi].a) return pts[hi].b + (t - pts[hi].a) * speed;
-        while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (pts[mid].a <= t) lo = mid; else hi = mid; }
-        const p = pts[lo], q = pts[hi], f = q.a > p.a ? (t - p.a) / (q.a - p.a) : 0;
-        // between two runs (an edit, chain()): the nearer one's shift. The cut is at one moment, and sliding
-        // from one shift to the other over the gap put the lines in it up to 38 s off (BG TELESYNC, 2026-10-19)
-        if (Math.abs((q.b - q.a) - (p.b - p.a)) > 1.5) return f < 0.5 ? p.b + (t - p.a) : q.b + (t - q.a);
-        return p.b + (q.b - p.b) * f;
-    };
-    const out = cues.map(c => ({ start: map(c.start) - lag, end: map(c.end) - lag, text: c.text }))
-        .filter(c => c.end > c.start);
-    // map: download time -> video time, for other languages of the same release (session.js osCues)
-    return { anchors: n, speed, from: pts[0].b - pts[0].a, to: pts[n - 1].b - pts[n - 1].a, cues: out,
-        map: t => map(t) - lag };
+// the anchors cut into stretches of one shift each: the path of shifts nearest to them (Viterbi, 0.1 s apart).
+// gain: the seconds saved against no shift at all, less STEP a cut, to compare speeds by (at a wrong one the shift
+// runs away, and many short stretches follow it nearly as closely)
+function stretches(pts) {
+    if (!pts.length) return { list: [], gain: 0 };
+    const shift = pts.map(p => p.b - p.a), low = Math.min(...shift), n = Math.round((Math.max(...shift) - low) * 10) + 1;
+    const cost = new Float64Array(n), back = [];
+    let top = 0;
+    for (const s of shift) {
+        const from = new Int32Array(n), jump = cost[top] + STEP;
+        let best = 0;
+        for (let d = 0; d < n; d++) {
+            const stay = cost[d] <= jump;
+            from[d] = stay ? d : top;
+            cost[d] = (stay ? cost[d] : jump) + Math.min(FAR, Math.abs(s - low - d / 10));
+        }
+        for (let d = 1; d < n; d++) if (cost[d] < cost[best]) best = d;
+        back.push(from);
+        top = best;
+    }
+    const out = [];
+    for (let i = pts.length - 1, d = top; i >= 0; i--) {
+        if (i === pts.length - 1 || back[i + 1][d] !== d) {
+            if (i < pts.length - 1) d = back[i + 1][d];
+            out.unshift([]);
+        }
+        out[0].unshift(pts[i]);
+    }
+    return { list: out, gain: FAR * pts.length - cost[top] };
 }
 
 function align(cues, ref) {
     if (!cues.length || !ref.length) return null;
-    return follow(cues, chain(wordPairs(cues, ref)), CAPTION_LAG);
+    const pairs = wordPairs(cues, ref);
+    let fit = null;
+    for (const speed of SPEEDS) {
+        const s = stretches(chain(pairs.map(p => ({ a: p.a * speed, b: p.b }))));
+        if (!fit || s.gain > fit.gain + 0.01) fit = { speed, list: s.list, gain: s.gain };
+    }
+    const { speed, list } = fit, pts = [];
+    for (const r of list) r.forEach((p, i) =>
+        pts.push({ a: p.a, shift: middle(r.slice(Math.max(0, i - AROUND), i + AROUND + 1).map(q => q.b - q.a)) }));
+    const n = pts.length;
+    if (n < MIN_ANCHORS) return { anchors: n, cues: null, misfit: ref.length >= MIN_REF };
+    const at = pts.map(p => p.a);
+    // download time -> video time, for other languages of the same release too (session.js osCues)
+    const map = t => {
+        let i = Math.min(lowerBound(at, t * speed), n - 1);
+        if (i && t * speed - at[i - 1] < at[i] - t * speed) i--;
+        return t * speed + pts[i].shift;
+    };
+    // a line's end goes with its start, not across a cut
+    const out = cues.map(c => ({ start: map(c.start), end: map(c.start) + (c.end - c.start) * speed, text: c.text })).filter(c => c.end > 0);
+    return { anchors: n, speed, from: pts[0].shift, to: pts[n - 1].shift, cues: out, map };
 }
 
 // Lined up by timing alone, for subtitles in another language than the reference (README "Lined up by timing"): lines
@@ -447,7 +489,7 @@ function shiftPath(lines, on, speed) {
     return { score: was[top], shifts };
 }
 
-function alignTiming(cues, ref, lag = 0) {
+function alignTiming(cues, ref) {
     if (!cues.length || !ref.length) return null;
     const starts = ref.map(c => c.start).sort((x, y) => x - y), all = cues.map(c => c.start).sort((x, y) => x - y);
     const on = startScores(starts), last = starts[starts.length - 1];
@@ -480,7 +522,7 @@ function alignTiming(cues, ref, lag = 0) {
     const map = t => {
         let i = Math.min(lowerBound(lines, t), lines.length - 1);
         if (i && t - lines[i - 1] < lines[i] - t) i--;
-        return t * speed + exact[i] - lag;
+        return t * speed + exact[i];
     };
     // a line's end goes with its start, not across a step
     const out = cues.map(c => ({ start: map(c.start), end: map(c.start) + (c.end - c.start) * speed, text: c.text })).filter(c => c.end > 0);
@@ -494,4 +536,4 @@ function shouting(cues) {
     return upper + lower > 200 && lower / (upper + lower) < 0.1;
 }
 
-module.exports = { find, search, misfit, keep, download, downloaded, quotaOut, garbled, align, alignTiming, MIN_REF, shouting, CAPTION_LAG, episodeOf, best, parseSrt, configured: () => !!creds().key };
+module.exports = { find, search, misfit, keep, download, downloaded, quotaOut, garbled, align, alignTiming, MIN_REF, shouting, episodeOf, best, parseSrt, configured: () => !!creds().key };
