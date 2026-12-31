@@ -990,7 +990,9 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
   best is downloaded, up to 3 downloads. Measured 2026-11-02 on the 45 downloads kept on ruby: glued, the
   three FoV files 24-29 %, every other file 0.0 %; lower-case "i", FoV's S2E20 (1359663, all lower case, not
   glued) 233 of 233 and a glued FoV file 64 of 270, every other file at most 1 of ~270. One FoV file (1355004)
-  is clean and stays. Live that day: S2E19 went from FoV to "...S02E19 Don't Look at Me.DVDRip.NonHI.cc.en.BNVST".
+  is clean and stays. The "i" counts only in English: in Italian it's "the", and the first three Italian downloads
+  (The Glass Castle, 2026-12-31) were thrown out for it; on the 140 files kept that day the change lets those three in and
+  still catches the same six English ones. Live on 2026-11-02: S2E19 went from FoV to "...S02E19 Don't Look at Me.DVDRip.NonHI.cc.en.BNVST".
 - **A file that names no source is taken for a WEB copy** (Desperate Housewives S01-08 pack 167a5870, file
   names like "Season 2/...S02E20..."): a WEB release gets 20 points, as much as trust and downloads together.
   Measured 2026-11-02 against the speech in S2E20's audio (ffmpeg: 300-3400 Hz, loudness every 0.1 s, the

@@ -261,13 +261,14 @@ async function download(pick) {
 // by (S2E19 on 2026-11-02). Measured that day on the 44 downloads kept on ruby: the three FoV files have a
 // letter, a comma and a letter in 24-29 % of their lines, every other file in 0.0 %. Another FoV file (S2E20,
 // 1359663) isn't glued but all in lower case ("i'm sorry.", "karl couldn't help"): "i" as a word is 233 of 233
-// there and 64 of 270 in a glued one, at most 1 of ~270 in every other file.
+// there and 64 of 270 in a glued one, at most 1 of ~270 in every other file. Only English is judged by its "i": in
+// Italian it's "the" ("i bambini"), and the first three Italian downloads were thrown out for it (2026-12-31)
 const GLUED = /\p{L},\p{L}/u, LOWER_I = /(^|[\s"(-])i('|\s)/g, UPPER_I = /\bI\b/g;
-function garbled(cues) {
+function garbled(cues, lang) {
     if (cues.length < 50) return false;
     const text = cues.map(c => c.text.replace(/<[^>]+>/g, ' ')).join('\n');
     const i = (text.match(LOWER_I) || []).length, I = (text.match(UPPER_I) || []).length;
-    return cues.filter(c => GLUED.test(c.text)).length / cues.length > 0.05 || (i + I >= 20 && i / (i + I) > 0.05);
+    return cues.filter(c => GLUED.test(c.text)).length / cues.length > 0.05 || (lang === 'en' && i + I >= 20 && i / (i + I) > 0.05);
 }
 const garbledFile = () => path.join(cfg.subs, 'garbled.json');
 function garbledIds() {
@@ -282,7 +283,7 @@ async function find(f, lang, pick) {
         if (i || !pick) pick = await search(f, lang);
         if (!pick) return null;
         const cues = await download(pick);
-        if (!garbled(cues)) return Object.assign({ cues }, pick);
+        if (!garbled(cues, lang)) return Object.assign({ cues }, pick);
         const bad = garbledIds().add(pick.id);
         fs.mkdirSync(cfg.subs, { recursive: true });
         fs.writeFileSync(garbledFile(), JSON.stringify([...bad]));
