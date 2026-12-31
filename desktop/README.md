@@ -511,7 +511,8 @@ audio in English plus the title's own language, Bulgarian and Russian where the 
 English/Bulgarian/Russian subtitles inside. On an iPhone, Safari saves it to Files → Downloads, and it plays
 there or in the TV app without Lampa or a connection; both list the audio and subtitle tracks.
 
-1. **Download** asks the server for the title (`POST /gst/download`), and that's all: no loading screen, no question. The
+1. **Download** asks the server for the title (`POST /gst/download`), and that's all: no loading screen, no question. The button says
+   "Finding a copy…" at the tap, before the server has answered; one that doesn't answer in 15 s is said. The
    server takes what Play would, in 1080p, else 720p, else 4K (the user's call, 2026-10-20), films up to 8 GB first, and
    goes to the next copy when one isn't in English, is another film, doesn't come or crawls. Until 2026-12-31 the page
    opened the release in Lampa's own torrent window first and handed over that one file, whatever was in it. That way is
@@ -535,7 +536,9 @@ Checked 2026-12-31 in the built-in browser with a stand-in TorrServer and Jacket
 that crawls were passed over for a dual-audio copy whose connection broke once; the button's every state; the note after
 leaving the page. AVFoundation (what iPhones play with) lists that file's audio as English, Japanese and Bulgarian and
 its subtitles as English and Bulgarian. At 375 px the button, the ready menu and the failed one ("There's no good English copy of it to
-download yet. Try again in a few days.") fit. Real films on ruby: server/remux/README.md "Downloads". Not tried on a real iPhone.
+download yet. Try again in a few days.") fit. The same day in the Mac's WebKit
+(`tools/webkit-check.swift` at 390 px, against ruby): the button changed 21 ms after the tap and two taps made one download, "Save to this
+device" started `Sintel (2010).mp4`, 577 MB, and Play went past a release refused as dubbed to the next. Real films on ruby: server/remux/README.md "Downloads". Not tried on a real iPhone.
 
 Checked 2026-10-20, before that rebuild, in the built-in browser, through `tools/dev-server.js` with a local remux and a stand-in
 TorrServer (the tailnet to ruby was down; Lampa's search was stubbed with one public-domain release, so
@@ -762,6 +765,8 @@ for it on 2026-10-20, after Spider-Man No Way Home wouldn't load on a phone: the
     release was added 0.6 s after the refusal and its episode started. With no other release, there was one
     message and Lampa's window closed. The first version looped there, because closing the window aborts
     the add and the abort fails the same way, so it now switches once per release.
+  - **Dubbed:** the server found only audio in other languages (409 "no English audio", since 2026-12-31): "This release is dubbed
+    in another language: switching to …". Like another film of the same name it isn't reported and doesn't count towards the 3.
   - **No video:** the file list came and has nothing Lampa plays (its `formats`: mkv, mp4, avi…). That's a
     fake: on 2026-10-20 all of Clayface's (tmdb 1400940) 1080p releases from `/gst/pick`, four listings
     named "Clayface (2026) 1080p AMZN WEB-DL DDP5 1 H 264-FLUX", were one `.exe` each (1.28, 1.50 and
@@ -895,7 +900,9 @@ was the intro skip, introdb.js: S3E20's intro is 3-41 s.)
   on that page. Each try makes 60-200 s of the better release on the home server (195 s of 1080p, ~200 MB, in the
   test below). Releases that failed lately for their swarm (too slow, no peers, dead; not a fake) come in the
   server's answer as `upgrade` only (never started with or switched down to), so the upgrade can measure them again.
-  Not above the resolution `smaller()` went down to for this connection (until the next Play), not during AirPlay or
+  Not above the resolution `smaller()` went down to for this connection (until the next Play), not above one picked in
+  the player's Quality menu (`current.hand`, next episodes included, until the next Play; the user's call 2026-12-31: a
+  720p picked by hand had been left for a 1080p with looser subtitles after 9 min), not during AirPlay or
   in the last 2 min, disarmed when a switch down starts. The release moved up from is a way back if the better one
   stalls. The next episode's warm-up warms it in the release switched to.
 

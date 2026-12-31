@@ -504,6 +504,8 @@ next episode while one plays (desktop/README.md "Warming up").
   once the file list is in, the file is picked the way Play picks it (the episode by `SxxEyy`/`NxNN` in its name,
   else the largest video).
 - `?hash=&index=`: a file of a torrent already added (the next episode in the player's playlist).
+- `tmdb=&kind=`: the title, whose own language decides which audio plays ("Which audio plays"): without it the warm-up and the
+  player could make two different streams. `strict=1`, with a release Play chose: 409 when it has only foreign dubs.
 - The file is then opened as the master opens it (probe and index, kept on disk by `source.js`), with its init
   segment. After that come the segments of the first 60 s from where Play will start (`at`), one after another as a player asks. If nobody else asked for anything meanwhile, ffmpeg is stopped
   there. Subtitles aren't looked up: that waits for the master, so OpenSubtitles' 20 downloads a day aren't
@@ -935,12 +937,13 @@ that, and a download had it. Seen in two releases that day:
 | | lines from ffmpeg | shown now |
 |---|---|---|
 | A Silent Voice, [Judas], English | 8119 | 1864 |
-| Frieren S1E1, EMBER, "Dialogue", first 7 min 30 s | 8045 | 289 |
+| Frieren S1E1, EMBER, "Dialogue" | 8045 | 289 |
 
-`tidy` takes out what is in braces (outside ASS only styling: an `.srt` may say "{music}"), drawings (`m 0 0 l 2 0 …`), lines
-under 0.2 s, and single words when four or more are on at once (a song in pieces); the same text again within 0.1 s is one line.
-The lines it dropped were read one by one in both: no spoken one among them, but
-a few on-screen texts drawn word by word went with the songs ("Suimon Municipal Hospital", a phone message). 12-26 ms for the 8119, done again only when more were read.
+`tidy` takes out what is in braces (outside ASS only styling: an `.srt` may say "{music}"), drawings (`m 0 0 l 2 0 …`), signs in
+a font of symbols ("P3cmCn8aUpUoDQ"), lines under 0.2 s, and single words when four or more are on at once (a song in pieces);
+the same text again within 0.1 s is one line. The lines it dropped were read one by one in both: no spoken one among them, but a
+few on-screen texts drawn word by word went with the songs ("Suimon Municipal Hospital", a phone message). 12-26 ms for the
+8119, done again only when more were read.
 
 **Signs and songs** (`media.js` `signs`): a track of only those ("Signs & Songs", "English [Signs/Songs]") is left out. Frieren's comes
 first and is flagged default, so it was "English", its Bulgarian was translated from it, and the Russian was lined up with it: 16

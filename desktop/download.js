@@ -64,15 +64,20 @@
     }
 
     // an answer that isn't the list (the service restarting) leaves what was known
+    // a server that doesn't answer: said after 15 s, not waited for on and on
+    function answer(asked) {
+        return Promise.race([asked, new Promise(function (ok, no) { setTimeout(function () { no(new Error('The server didn\'t answer')); }, 15000); })]);
+    }
+
     function refresh(done) {
-        fetch(base() + 'downloads', { cache: 'no-store' })
+        answer(fetch(base() + 'downloads', { cache: 'no-store' }))
             .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
             .then(function (list) { jobs = list; tell(); }, function () {})
             .then(function () { if (done) done(); });
     }
 
     function call(path, body) {
-        return fetch(base() + path, { method: 'POST', body: JSON.stringify(body || {}), headers: { 'Content-Type': 'application/json' } })
+        return answer(fetch(base() + path, { method: 'POST', body: JSON.stringify(body || {}), headers: { 'Content-Type': 'application/json' } }))
             .then(function (r) {
                 return r.json().catch(function () { return {}; }).then(function (v) {
                     if (!r.ok) { var e = new Error(v.error || 'The server didn\'t answer'); e.status = r.status; throw e; }
@@ -128,6 +133,8 @@
     function start(card, target) {
         if (asking[card.id]) return;
         if (kindOf(card) !== 'tv' || target) return request(card, target);
+        asking[card.id] = true;
+        paint();
         rubyResume.where(card, function (r) { request(card, { season: r.season, episode: r.episode }); });
     }
     // from play.js once the release is open in TorrServer and the file is known
@@ -231,7 +238,16 @@
         // (what is known shows at once; the list is asked for again only when there was none, for one made elsewhere)
         $(b).on('hover:enter', function () {
             if (forCard(card).length) return menu(card);
-            refresh(function () { paint(); menu(card); });
+            if (asking[card.id]) return;
+            // the button answers the tap at once, not when the server has (0.7 s and more over a tunnel, 2026-12-31)
+            asking[card.id] = true;
+            paint();
+            refresh(function () {
+                delete asking[card.id];
+                // (one made elsewhere has a menu: not over the page gone to meanwhile)
+                if (!forCard(card).length || document.body.contains(b)) menu(card);
+                paint();
+            });
         });
         show(card, b);
     }

@@ -8,6 +8,8 @@
 // ("That's quite rude.{9v - added "quite"}"). Elsewhere only styling is that
 const BRACES = /\{[^{}]*\}/g, TAGS = /\{(?:=\d*|[\\*][^{}]*)\}/g;
 const DRAWING = /^m\s+-?[\d.]+\s+-?[\d.]+(?:\s+(?:[mnlbspc]|-?[\d.]+))*$/i;
+// a sign drawn with a font of symbols reads as noise: "P3cmCn8aUpUoDQ", "!wkQ'e9nQu64r" (Frieren S1E1)
+const SYMBOLS = text => /^\S{8,}$/.test(text) && /[a-z]\d+[a-z]/i.test(text) && (text.match(/[a-z][A-Z]/g) || []).length > 1;
 const plain = text => text.replace(/<[^>]*>/g, '').trim();
 const FRAME_S = 0.1;     // the same text again within this is the same line, drawn frame by frame
 const SHORT_S = 0.2;     // shorter than this can't be read
@@ -25,7 +27,7 @@ function tidy(cues, ass) {
     const out = [], open = new Map();
     for (const c of cues.slice().sort((a, b) => a.start - b.start)) {
         const text = c.text.replace(ass ? BRACES : TAGS, '').trim(), said = plain(text);
-        if (!said || DRAWING.test(said)) continue;
+        if (!said || DRAWING.test(said) || (ass && said.split('\n').every(SYMBOLS))) continue;
         const last = open.get(said);
         if (last && c.start <= last.end + FRAME_S) { last.end = Math.max(last.end, c.end); continue; }
         const cue = { start: c.start, end: c.end, text };
