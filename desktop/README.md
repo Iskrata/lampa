@@ -513,7 +513,7 @@ there or in the TV app without Lampa or a connection; both list the audio and su
 
 1. **Download** asks the server for the title (`POST /gst/download`), and that's all: no loading screen, no question. The button says
    "Finding a copy…" at the tap, before the server has answered; one that doesn't answer in 15 s is said. The
-   server takes what Play would, in 1080p, else 720p, else 4K (the user's call, 2026-10-20), films up to 8 GB first, and
+   server takes what Play would, in 1080p, else 720p, else 4K (the user's call, 2026-10-20), films up to 8 GB first (their call too, 2027-01-01), and
    goes to the next copy when one isn't in English, is another film, doesn't come or crawls. Until 2026-12-31 the page
    opened the release in Lampa's own torrent window first and handed over that one file, whatever was in it. That way is
    still there for a server that can't search (503): `rubyPlay.download`, then `begin`.
