@@ -1099,8 +1099,9 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
   - Replayed with that evening's lines: before, 2 of 7 segments wrong, and 6 of 7 on the next open; now none, the first
     after 3.4 s, and at once on the next open. With the file read at only 5 times its speed the first four of a first-ever
     opening in the middle have no lines.
-  - How long the first fit takes depends on the pair: S4E15's came at 20 lines, S4E14's, timed more loosely, at 66 (from
-    1500 s; read over a slow line, the first line showed after 67 s).
+  - How long the first fit takes depends on the pair: S4E15's came at 20 lines, S4E14's, timed more loosely, at 66-68 (from
+    1500 s). Live on ruby that was 10 s after opening and one segment without lines; read over a slow line, 67 s. S4E16, whose
+    lines were kept, was right from its first segment.
   - Shown as it came only where there is nothing to go by: no other lines in the file, or too few (`sparse`: under a third of
     the download's 60 or more in what has been read; mkvmerge's `NUMBER_OF_FRAMES` under 60).
 - **That English must fit, and closely** (2026-12-31, `session.js` `nextEnglish`). The next episode, S4E15 (`0bca0e21:15`),
