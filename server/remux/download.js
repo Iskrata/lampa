@@ -412,6 +412,7 @@ function fetchRaw(j, c, patient) {
 // The tracks for this video: { file, id, lang, title }, in the order of SUB_LANGS. One of each: an iPhone's menu shows only the
 // language, so a second English one would be a second "English". For the hard of hearing only when there is no other
 async function subtitles(j, s, work) {
+    s.allRead = true;
     // the file's own English first: TV captions (ALL CAPS) send for better ones, which are then fitted to them
     if (s.english) await s.allCues('sub0');
     await Promise.all([s.fetched, s.ready(60000)]);

@@ -49,7 +49,7 @@ Node 18.15+ (no dependencies; `fs.statfs`), plus ffmpeg and ffprobe 8.x. Environ
 | `TORRSERVER` | `http://127.0.0.1:8090` |
 | `FFMPEG` / `FFPROBE` | `ffmpeg` / `ffprobe` on the PATH |
 | `REMUX_CACHE` | `<tmp>/lampa-remux`, emptied at start |
-| `REMUX_SUBS` | `<tmp>/lampa-remux-subs`: subtitles downloaded from OpenSubtitles, kept across restarts |
+| `REMUX_SUBS` | `<tmp>/lampa-remux-subs`: subtitles downloaded from OpenSubtitles and the files' own lines (`ownlines.js`), kept across restarts |
 | `REMUX_DOWNLOADS` | `<tmp>/lampa-remux-downloads`: downloads (below), kept across restarts |
 | `REMUX_SWARM` | `<tmp>/lampa-remux-swarm.json`: releases seen dead (below), kept across restarts |
 | `REMUX_RELEASES` | `<tmp>/lampa-remux-releases.json`: releases that played or failed, per title (below), kept across restarts |
@@ -247,6 +247,7 @@ The waiting segment 27 was handed on. Caddy answered the player's retry with it 
 | `shelf.js` | what stays on disk of a file nobody plays any more ("Kept for the next time") |
 | `source.js` | the file's bytes for ffmpeg and ffprobe (`/gst/src/`), from disk where an earlier open read them (below, "Opening a file again") |
 | `tidy.js` | subtitle lines made readable (below, "Lines out of an ASS track") |
+| `ownlines.js` | the file's own subtitle lines, kept from one evening to the next to line downloads up with (below, "No lines before they are lined up") |
 | `pick.js` / `releases.js` | which release to play (`/gst/pick`), and what played or failed (below, "Picking a release") |
 
 **Segments are cut at keyframes, planned before anything plays.** A seekable playlist has to list every
@@ -315,6 +316,18 @@ renamed into place, but a segment already there is no longer replaced:
 - **E-AC3 can't be copied into HLS fMP4.** ffmpeg's HLS muxer fails with "Cannot write moov atom before
   EAC3 packets parsed". Audio is therefore AAC: 5.1 kept at 384 kbit/s, otherwise stereo at 192 kbit/s.
   That also plays in Chrome, which has no E-AC3.
+- **A hole in the sound must be filled** (`mp4.js` `fill`, 2027-01-01). ffmpeg writes a hole as one very long frame, and players
+  don't wait it out: they play the next frame right after it, so the voices come before the lips from there until the next seek.
+  - Found on Desperate Housewives S4E15 (`0bca0e21:15`, "the voice is off as well"): its E-AC3 comes in blocks of 8 frames
+    (0.256 s), and a run that starts at a keyframe inside one has no sound for its first 0.2 s (segments 172, 174, 175, 186, 200).
+    Within a run sound and picture were right: 0.012 s apart at most at 25 points.
+  - Played over the join at 1120 s in Chrome (hls.js, the sound recorded and matched with the source's): -300 ms from the
+    clock before it and -100 ms after, 200 ms early. With the hole filled -300 and -291. Safari gives no way to record the sound
+    of HLS, so there only this much: WebKit plays over the join without a stop, with the hole and without it.
+  - A film whose sound starts after its picture has one in segment 0 too (0.04-0.12 s).
+  - So a frame longer than 1.5 becomes one frame and silent ones (AAC-LC, mono to 5.1), also in sound that is copied. Checked
+    on five made-up files with holes in E-AC3 and AAC: no hole left, every other frame at its time, the picture's bytes the same,
+    and a file without holes comes out as before.
 - **Chapters become a chapter track** in runs that start past the first chapter. Those runs' tracks then
   no longer match the init segment, so chapters and metadata are dropped.
 - **Subtitles have no seekable index of their own.** They come out of the same ffmpeg run as WebVTT
@@ -949,6 +962,12 @@ few on-screen texts drawn word by word went with the songs ("Suimon Municipal Ho
 first and is flagged default, so it was "English", its Bulgarian was translated from it, and the Russian was lined up with it: 16
 lines on one, against 264 of 290 with the dialogue.
 
+**Three rows in two** (`rewrap`, 2027-01-01). DVD captions are broken every 32 letters: "Mom, guess what? Dad's / coming to my
+senior / recital next week." covered a third of the picture, and three in ten lines of that download (S4E15, BNVST) have three
+rows or more. Those are laid out again in as few rows of up to 42 letters as they need; two speakers, a song, a name or a sound in
+brackets keep a row each. Done as the lines go out, for every language, not for ASS: translations are kept by the
+English text as it came. Of the 155,834 lines kept on ruby 1,692 had three rows or more, and 188 still do; no word is lost.
+
 **One line at a time, in a download** (`single`): an MP4's subtitle track shows one at a time, and ffmpeg gives a line that starts
 with another no time at all (4409 of Frieren's 4921). Those on together are written as one, over each other.
 
@@ -1060,16 +1079,35 @@ pieces. Their timing is right: on 37 s of S1E12 the speech energy lined up best 
   (a resume), the first answer waits up to 4 s for the download, so it isn't captions first.
 - **No English in the file, but another language's lines** (2026-12-29, `session.js` `stepRef`): those are in step with
   the video, so OpenSubtitles' English is lined up with them by timing ("Lined up by timing" below), and Bulgarian or
-  Russian from OpenSubtitles too, not with the English download as it came. From 20 lines, every 10 more until the first
-  fit, then every 40. Desperate Housewives S4E14 (OKKO WEB-DL, `0bca0e21:14`, Russian inside, 25 fps): the English pick
+  Russian from OpenSubtitles too, not with the English download as it came. Desperate Housewives S4E14 (OKKO WEB-DL, `0bca0e21:14`, Russian inside, 25 fps): the English pick
   is timed for 23.976 fps and was shown as it was, 20 s late at 8 min, 100 s at the end ("the subs are off"). Measured
   2026-12-29 on 795 of its 803 lines, against the median shift of the matched line patterns within a minute: median error
-  50.5 s before, 0.06 s after, worst 0.40 s. Segments answered before the first fit keep the lines as downloaded (up to
-  about 6 s late there; S4E16 from cold on 2026-12-31: up to 1.9 s early in the first 40 s).
+  50.5 s before, 0.06 s after, worst 0.40 s.
+- **No lines before they are lined up** (2027-01-01, `session.js` `unplaced`, `hold`). Until then the download's own times were
+  given until there were 20 lines to go by, and a player keeps what it gets: S4E15 gone on with at 16:20 got two segments 40.6
+  and 41.5 s late ("there's something really wrong with the subtitles"), again at every seek back to them, and on the second
+  evening, though all 678 Russian lines had been read on the first.
+  - A segment now waits for the fit, up to 4 s, then it is answered empty, which isn't kept. The video doesn't wait with them:
+    in WebKit it played from 0.2 s on with every subtitle segment answered after 4 s. WebKit asks for one at a time and **never
+    again for one it got empty**, so each of them waits (up to 2 min in a row): that keeps step with the picture, and the
+    lines start with the segment after the fit.
+  - **The file's own lines are kept** (`ownlines.js`, `REMUX_SUBS/own-<hash>-<file>-<stream>.json`), so the next evening's first
+    segment is right. So are they after a download, which reads the whole file.
+  - The first try is at 10 lines, then every 4 more until it fits, every 10 more until 40, then every 40. It needs a score of 14,
+    not 12: 87 starts in 12 real pairs: 83 fit within 62 lines, half by 26, none wrong, and 2 of 348 with a download for
+    something else; with 12, 1 was wrong, and 3.
+  - Replayed with that evening's lines: before, 2 of 7 segments wrong, and 6 of 7 on the next open; now none, the first
+    after 3.4 s, and at once on the next open. With the file read at only 5 times its speed the first four of a first-ever
+    opening in the middle have no lines.
+  - How long the first fit takes depends on the pair: S4E15's came at 20 lines, S4E14's, timed more loosely, at 66 (from
+    1500 s; read over a slow line, the first line showed after 67 s).
+  - Shown as it came only where there is nothing to go by: no other lines in the file, or too few (`sparse`: under a third of
+    the download's 60 or more in what has been read; mkvmerge's `NUMBER_OF_FRAMES` under 60).
 - **That English must fit, and closely** (2026-12-31, `session.js` `nextEnglish`). The next episode, S4E15 (`0bca0e21:15`),
   got "14 anchors, no fit, left as it was": ION10's WEBRip, shown 12 s late in the first 6 min and 119 s in the last 6 (medians)
   ("the subs were out of sync again"). Two causes, both fixed: the fit itself (below), and that a download without one was
-  shown anyway. Now one that doesn't fit with 200+ lines read is dropped before the player gets its lines, and one that
+  shown anyway. Now one that doesn't fit with 200+ lines read is dropped before the player gets its lines (none of three fits: no
+  lines, since 2027-01-01), and one that
   scores under 0.2 per line (`LOOSE`) is shown while up to 2 others are looked at; the best is kept (`best` in the
   pick file; not marked when a download failed on the way, so the rest is looked at next time). S4E15, end to end through the service on ruby: ION10 0.07 per line, then BNVST's DVDRip
   0.52. Against the speech at 31-33 min (whisper, first words of a line): yesterday's lines 99-105 s
@@ -1185,7 +1223,7 @@ release is commonly converted by (1, 25/23.976 and back, 1.001 and back) every s
 3 min (0.2 s steps), and the best path through them is found (Viterbi): a line scores by how close a start of the reference is
 against how often one is there by chance, a drift costs little, a jump (an edit, an advert break) costs 12, about as
 much as a dozen well-placed lines bring. The speed with the best score wins; a line's exact shift is the middle one of the
-matching lines around it. A fit needs a score of 12. From 20 lines, again every 40 more, and each time the English it is lined up with is
+matching lines around it. A fit needs a score of 12 (the first one 14: "No lines before they are lined up" above). Done again as more lines are read, and each time the English it is lined up with is
 fitted again (since 2026-12-31: that has all its lines from its first fit on, so this ran once, at 20 captions, and a
 later cut was missed: 5.7 s off at the end of S4E13). 45-89 ms for an episode, the old way 161 ms. Why not the pattern of each line's 16 neighbours as before (2026-10-19): releases that cut
 their lines differently share too few of them. ION10's S4E15 has 57 % of its starts within 0.3 s of a Russian one (17 % by

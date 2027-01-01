@@ -59,4 +59,47 @@ function single(cues) {
     return out;
 }
 
-module.exports = { tidy, single };
+// A line of three rows or more laid out again in fewer, of up to ROW letters. DVD captions are broken every 32: "Mom, guess
+// what? Dad's / coming to my senior / recital next week." (Desperate Housewives S4E15) filled a third of the picture;
+// three in ten lines of that download have three rows or more, and since 2026-12-31 DVD ones are often the better fit.
+// Two speakers, a song, a name or a sound in brackets keep a row of their own. Where it can't be fewer, as it was
+const ROW = 42;
+const OWN_ROW = /^(?:[-\u2013\u2014](?![-\u2013\u2014])|[\u266a\u266b#(\[]|[\p{Lu}][\p{Lu}\d .'&-]+:)/u;
+function rewrap(text) {
+    const rows = text.split(/\r?\n/).map(r => r.trim()).filter(Boolean);
+    if (rows.length < 3) return text;
+    const parts = [];
+    for (const r of rows) {
+        const before = parts.length && plain(parts[parts.length - 1].join(' '));
+        if (!parts.length || OWN_ROW.test(plain(r)) || /[)\]\u266a\u266b]$/.test(before)) parts.push([r]);
+        else parts[parts.length - 1].push(r);
+    }
+    const out = parts.flatMap(p => p.length > 1 ? layout(p.join(' ')) || p : p);
+    return out.length < rows.length ? out.join('\n') : text;
+}
+
+// one sentence or more in as few rows as it takes, about as long as each other, best broken after a comma or a full stop
+function layout(text) {
+    const words = text.match(/(?:<[^>]*>|[^\s<]|<(?![^>]*>))+/g) || [], size = words.map(w => plain(w).length);
+    const long = (a, z) => size.slice(a, z).reduce((x, y) => x + y + (y ? 1 : 0), -1);
+    const all = long(0, words.length);
+    for (let n = Math.ceil(all / ROW) || 1; n <= 4; n++) {
+        // best[k]: the cheapest way to have the first k words in the rows so far
+        let best = [{ cost: 0, rows: [] }];
+        for (let row = 1; row <= n; row++) {
+            const next = [];
+            for (let z = 1; z <= words.length; z++) for (let a = 0; a < z; a++) {
+                const l = long(a, z);
+                if (!best[a] || l > ROW) continue;
+                const stop = z < words.length && !/[.,!?:;\u2026]["'\u201d\u2019]?$/.test(plain(words[z - 1]));
+                const cost = best[a].cost + (l - all / n) ** 2 + (stop ? 40 : 0);
+                if (!next[z] || cost < next[z].cost) next[z] = { cost, rows: best[a].rows.concat(words.slice(a, z).join(' ')) };
+            }
+            best = next;
+        }
+        if (best[words.length]) return best[words.length].rows;
+    }
+    return null;
+}
+
+module.exports = { tidy, single, rewrap };

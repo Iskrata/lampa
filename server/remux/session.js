@@ -17,7 +17,8 @@ const sidecar = require('./sidecar');
 const opensubs = require('./opensubs');
 const translate = require('./translate');
 const swarm = require('./swarm');
-const { tidy, single } = require('./tidy');
+const { tidy, single, rewrap } = require('./tidy');
+const { OwnLines } = require('./ownlines');
 const cfg = require('./config');
 
 // How far ahead of the player: AHEAD segments always, and the rest of the file (up to FAR_BYTES, about an episode or
@@ -45,6 +46,26 @@ const DRAIN_AHEAD = 75, BEAT_MS = 1000, BEAT_STALE_MS = 4000;
 // after about 6 s and, after two, loads nothing more, video too. S3E6 (2026-11-07 18:08 UTC): its .srt took 49 s
 // from a swarm of 1 peer, sub0-0.vtt went unanswered six times and the video stalled on segments it had on disk.
 const SIDECAR_WAIT_MS = 4000;
+// A download's lines aren't given out before they are lined up with the video (unplaced): a segment waits for that up to
+// SIDECAR_WAIT_MS, looked at every HOLD_STEP_MS, then it is answered with none, which isn't kept (subtitle). All of them
+// wait, for HOLD_MS in a row (again HOLD_AGAIN_MS later): Safari never asks again for one it got empty, and asks for the
+// next at once, so with a limit of 20 s it ran minutes ahead through empty ones. It asks for one at a time, each 4 s of film
+// or more, so the waiting keeps step with the picture; the video doesn't wait with them (WebKit, macOS 27.3, 2027-01-01)
+const HOLD_MS = 120e3, HOLD_STEP_MS = 250, HOLD_AGAIN_MS = 30e3;
+// A track of the file with fewer lines than this is signs, or the scenes in one language: nothing to line others up with
+const FEW = 60;
+// How many more of the file's lines before a download is lined up by timing again: the first time at FIRST, every 4 more
+// until it fits, every 10 more until 40, every 40 after that. The more tries, the more chances for a download that isn't this
+// video, so the first fit needs a score of FIRST_SCORE (opensubs.js gives 12). Measured 2027-01-01 on 12 real pairs of English
+// and Bulgarian or Russian lines, 87 places to start from: 83 fit within 62 lines, half of them by 26, none wrong, and 2 of 348
+// downloads for something else fitted; with 12: 85, half by 22, 1 wrong, and 3
+const FIRST = 10, FIRST_SCORE = 14;
+const more = (last, done) => (!done ? 4 : last < 40 ? 10 : 40);
+function lineUp(cues, ref, done) {
+    const a = opensubs.alignTiming(cues, ref);
+    return done || a.score >= FIRST_SCORE || ref.length >= opensubs.MIN_REF ? a : Object.assign(a, { cues: null });
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 // a subtitle segment of a translated track waits at most this long for its lines (Safari gives a subtitle request
 // 10 s); the lines past the player are translated every PUMP_MS as ffmpeg writes the English
 // (URGENT: lines per call while a player waits)
@@ -241,7 +262,7 @@ class Session {
         // subtitle files of the torrent (media.js sidecars): read whole, once
         this.sidecars = Promise.all(media.subs.map((s, k) => s.sidecar != null && sidecar.cues(media.hash, s.sidecar, s.lang)
             .then(cues => { for (const c of cues) this.cues[k].set(c.start.toFixed(3) + '|' + c.text, c); })
-            .catch(e => console.error(`${media.hash.slice(0, 8)}:${media.index} ${e.message}`))));
+            .catch(e => console.error(`${media.hash.slice(0, 8)}:${media.index} ${e.message}`)))).then(() => { this.sideRead = true; });
         // subtitles from OpenSubtitles (opensubs.js): `source` describes the torrent file, `better` the English
         // cues that replace subtitle 0 (or are the English track when the file has none), `fitMap` how they were
         // moved onto the video; `picks`/`found` the searches for languages the file has no subtitles in
@@ -254,7 +275,7 @@ class Session {
         this.found = {};
         this.osLines = {};
         this.osPick = {};   // the pick osLines were downloaded from
-        this.osFit = {};   // per language: { lines: English lines at the last fit, cues }
+        this.osFit = {};   // per language: { lines: English lines at the last fit, cues, done: fitted once, none: nothing fits }
         this.misfits = {};   // per language: downloads left out as not this video (nextPick)
         this.osFailed = {};   // per language: OpenSubtitles' lines given up on, translated instead (giveUp)
         this.mtWait = [];   // the starts of the translated segments players wait for (mtCues)
@@ -262,9 +283,12 @@ class Session {
         // subtitle 0 is English when the file has English ones (media.js puts them first)
         this.english = !!media.subs.length && media.subs[0].lang === 'en';
         // no English in the file: its own lines in another language (a forced track has too few), in step with the
-        // video, are what OpenSubtitles' are lined up with (fit, osCues)
-        this.other = this.english ? -1 : media.subs.findIndex(s => !(s.disposition && s.disposition.forced) && !/forced/i.test((s.tags && s.tags.title) || ''));
-        this.fitted = -40;   // caption lines at the last fit (the first at 20)
+        // video, are what OpenSubtitles' are lined up with (fit, osCues). mkvmerge writes how many lines a track has
+        const few = s => Object.entries(s.tags || {}).some(([k, v]) => /^NUMBER_OF_FRAMES/.test(k) && +v < FEW);
+        this.other = this.english ? -1 : media.subs.findIndex(s => !(s.disposition && s.disposition.forced) && !/forced/i.test((s.tags && s.tags.title) || '') && !few(s));
+        this.allRead = false;   // all of the file has been read (download.js)
+        this.holdBy = 0;      // until when subtitle segments wait for a fit (hold)
+        this.fitted = -40;   // lines of the file at the last fit
         this.noted = -40;    // and at the last one logged
         this.tried = [];   // English downloads looked at and not taken at once: { ext, share } (nextEnglish)
         this.settled = false;   // the best of those is taken: no more are looked at
@@ -283,6 +307,11 @@ class Session {
                 this.before = { at: [p.n].concat(p.also || []), until: Date.now() + SUB_KEPT_MS };
             }
         } catch (e) { /* new */ }
+        // those lines, as read on other evenings (ownlines.js)
+        this.ref = this.english ? 0 : this.other;
+        const ref = media.subs[this.ref];
+        this.own = ref && ref.sidecar == null ? new OwnLines(media.hash, media.index, ref.index) : null;
+        if (this.own) for (const [start, end, text] of this.own.lines) this.addCue(this.ref, start, end, text, this.delay == null ? this.own.delay : this.delay);
     }
 
     // where the players are, for what is kept once nobody plays it (shelf.js)
@@ -727,18 +756,63 @@ class Session {
             }
             all = k === 0 && this.english && this.better ? this.better : this.lines(k);
         } else if (id === 'osen') {
-            // (more of the file's own lines may have been read since, and show that the download isn't this video)
-            const picked = async () => { await this.englishPicked(); this.fit(); await this.englishPicked(); };
-            await (ms ? Promise.race([picked(), new Promise(r => setTimeout(r, ms).unref())]) : picked());
+            await this.placedEnglish(ms);
             all = this.better || [];
-        } else if (/^mt/.test(id)) {
-            all = await this.mtCues(id.slice(2), from, to);
         } else {
-            const lang = id.slice(2);
-            if (!(this.osOff(lang) && this.canTranslate(lang))) all = await this.osCues(lang);
-            if (this.osOff(lang) && this.canTranslate(lang)) all = await this.mtCues(lang, from, to);
+            const lang = id.slice(2), off = () => /^mt/.test(id) || (this.osOff(lang) && this.canTranslate(lang)), t0 = Date.now();
+            all = [];
+            if (!off()) {
+                const get = async () => { const cues = off() ? [] : await this.osCues(lang); all = cues; return this.unplaced(lang); };
+                await (ms ? Promise.race([get(), sleep(ms)]) : get());
+                await this.hold(ms, t0, get);
+            }
+            if (off()) {
+                if (!this.english) await this.placedEnglish(ms);
+                all = await this.mtCues(lang, from, to, t0);
+            }
         }
-        return all.slice().sort((a, b) => a.start - b.start);
+        // (laid out again only here: translations are kept by the text as it came)
+        const ass = own && /^(ass|ssa)$/.test(this.m.subs[+own[1]].codec_name || '') && all !== this.better;
+        return all.map(c => ({ start: c.start, end: c.end, text: ass ? c.text : rewrap(c.text) })).sort((a, b) => a.start - b.start);
+    }
+
+    // The English download of a file without English, lined up as far as it can be now
+    async placedEnglish(ms) {
+        // (more of the file's own lines may have been read since, and show that the download isn't this video)
+        const t0 = Date.now(), picked = async () => { await this.englishPicked(); this.fit(); await this.englishPicked(); };
+        await (ms ? Promise.race([picked(), new Promise(r => setTimeout(r, ms).unref())]) : picked());
+        await this.hold(ms, t0, () => { this.fit(); return this.unplaced('en'); });
+    }
+
+    // Is there a download in this language whose lines can't be given out yet: nothing has shown where they belong in
+    // this video? Until 2027-01-01 they went out with the times they came with until there were 20 lines to go by, and a
+    // player keeps what it gets (subtitle): Desperate Housewives S4E15 gone on with at 16:20 had two segments 41 s late,
+    // on the second evening too
+    unplaced(lang) {
+        if (lang === 'en') return !this.english && !!this.better && !this.better.length && !this.settled;
+        const fit = this.osFit[lang];
+        return !!fit && !fit.cues.length && !fit.none;
+    }
+
+    // waits for a fit (still: looks again, and says whether there is none yet), for a request that came at t0
+    async hold(ms, t0, still) {
+        // (looking may take a download)
+        const look = () => Promise.race([still(), sleep(Math.max(0, t0 + ms - Date.now())).then(() => true)]);
+        if (!ms || !(await look())) return;
+        if (Date.now() > this.holdBy + HOLD_AGAIN_MS) this.holdBy = Date.now() + HOLD_MS;
+        while (Date.now() < Math.min(this.holdBy, t0 + ms) && !this.closed) {
+            await sleep(HOLD_STEP_MS);
+            if (!(await look())) return;
+        }
+    }
+
+    // The file's own lines are no measure: a download has FEW lines or more in what has been read of the film, and the
+    // file under a third of that. Then the download can only be shown as it came
+    sparse(cues, ref) {
+        // (a subtitle file of the torrent is read whole)
+        if (this.allRead || (!this.own && this.sideRead)) return ref.length < 20 || ref.length * 3 < cues.length;
+        const there = this.own ? cues.filter(c => this.own.has(c.start)).length : 0;
+        return there >= FEW && ref.length * 3 < there;
     }
 
     // the torrent file (name, size, the title's TMDB id): what OpenSubtitles is searched by
@@ -760,8 +834,9 @@ class Session {
 
     // Its lines on the video's timing. Made from the same release as the English download, they follow the
     // English (fit's map); otherwise they are lined up by timing with the lines in step with the video
-    // (stepRef, opensubs.js alignTiming). From 20 of those lines, again every 40 more or as they move. No fit yet: as they are; none with
-    // plenty of lines to go by (another film or cut under the same title): no lines, they would be wrong all along.
+    // (stepRef, opensubs.js alignTiming). Again as more of those lines come (more) or as they move. No fit yet: none are
+    // given (unplaced); none with plenty of lines to go by (another film or cut under the same title): no lines, they would
+    // be wrong all along.
     async osCues(lang) {
         const pick = await this.picks[lang], tag = `${this.m.hash.slice(0, 8)}:${this.m.index}`;
         if (!pick) return [];
@@ -782,22 +857,33 @@ class Session {
             });
         }
         const cues = await this.osLines[lang], map = this.fitMap, got = this.osPick[lang];
-        if (!got) return [];
+        if (!got || !cues.length) return [];
         const same = map && this.ext && String(this.ext.release).toLowerCase() === String(got.release).toLowerCase();
         if (same) return cues.map(c => ({ start: map(c.start), end: map(c.end), text: c.text })).filter(c => c.end > c.start);
-        const ref = this.stepRef();
-        const fit = this.osFit[lang] || (this.osFit[lang] = { lines: -40, noted: 0, cues });
+        const ref = this.stepRef(), sure = got.match || !(this.english || this.other >= 0);
+        const fit = this.osFit[lang] || (this.osFit[lang] = { lines: -40, noted: 0, cues: sure ? cues : [], done: sure });
+        const due = ref.length >= fit.lines + more(fit.lines, fit.done);
         // (a fitted English is all there from its first fit and only moves: again at each of its fits. Until 2026-12-31
         // once, at 20 captions, so what a cut later on moved stayed: 5.7 s off at the end of S4E13)
-        if (ref.length >= 20 && (ref.length >= fit.lines + 40 || (ref.fit && ref.fit !== fit.by))) {
-            const a = opensubs.alignTiming(cues, ref), note = !a.cues || ref.length >= fit.lines + 40 || Date.now() > fit.noted + 120e3;
+        if (ref.length >= FIRST && (due || (ref.fit && ref.fit !== fit.by))) {
+            const a = lineUp(cues, ref, fit.done), note = !a.cues || due || Date.now() > fit.noted + 120e3;
             fit.lines = ref.length;
             fit.by = ref.fit;
             if (note) fit.noted = Date.now();
             if (note) console.log(`${tag} ${lang} "${got.release}" against ${ref.length} ${ref.lang} lines by timing: ${a.anchors} on one, score ${a.score.toFixed(0)}` +
-                (a.cues ? `, speed ${a.speed.toFixed(4)}, shift ${a.from.toFixed(1)} -> ${a.to.toFixed(1)} s` : a.misfit ? ', not this video: no lines' : ', no fit yet, as it is'));
-            if (a.cues) fit.cues = a.cues;
-            else if (a.misfit) { fit.cues = []; this.nextPick(lang, got); }
+                (a.cues ? `, speed ${a.speed.toFixed(4)}, shift ${a.from.toFixed(1)} -> ${a.to.toFixed(1)} s` : a.misfit ? ', not this video: no lines' : ', no fit yet'));
+            if (a.cues) { fit.cues = a.cues; fit.done = true; }
+            else if (a.misfit) {
+                fit.cues = [];
+                fit.none = true;
+                this.nextPick(lang, got);
+                if (this.osFit[lang] !== fit) return this.osCues(lang);
+            }
+        }
+        if (!fit.done && !fit.none && this.sparse(cues, ref)) {
+            console.log(`${tag} ${lang} "${got.release}" as it came: only ${ref.length} ${ref.lang} lines in the file to go by`);
+            fit.cues = cues;
+            fit.done = true;
         }
         return fit.cues;
     }
@@ -805,6 +891,7 @@ class Session {
     // English in step with the video: the download lined up, else the file's own as far as ffmpeg has written them
     englishRef() {
         if (this.english) this.readCues(0);
+        this.fit();
         return this.better || (this.english ? this.lines(0) : []);
     }
 
@@ -833,14 +920,14 @@ class Session {
     }
 
     // A translated track (translate.js): the English lines with a translation. A segment (from-to) waits up to
-    // TRANSLATE_WAIT_MS for its lines, translated first; the whole track (no from) answers with what is done.
-    async mtCues(lang, from, to) {
+    // TRANSLATE_WAIT_MS from t0 for its lines, translated first; the whole track (no from) answers with what is done.
+    async mtCues(lang, from, to, t0 = Date.now()) {
         const b = this.translator(lang);
         if (from != null) {
             const missing = () => this.englishRef().some(c => c.end > from && c.start < to && b.pending(c.text));
             this.mtWait.push(from);
             this.pump(lang);
-            await this.until(() => !missing(), TRANSLATE_WAIT_MS, 250).catch(() => {});
+            await this.until(() => !missing(), Math.max(0, t0 + TRANSLATE_WAIT_MS - Date.now()), 250).catch(() => {});
             this.mtWait.splice(this.mtWait.indexOf(from), 1);
         } else this.pump(lang);
         return this.englishRef().filter(c => b.text(c.text) !== undefined).map(c => ({ start: c.start, end: c.end, text: b.text(c.text) }));
@@ -926,8 +1013,8 @@ class Session {
     // The English download isn't this video, or is only loosely in step with it (fit; `share`: its score per line, 0 for
     // no fit): the next one OpenSubtitles has is looked at, up to MISFITS, and the best of them kept for this file.
     // While it comes: the loose one's lines; none after a misfit (`better` stays set: the master lists the track by it),
-    // or the player would be given wrong ones and keep them (subtitle()). None fits: the first one as it came. With TV
-    // captions in the file: those, all along, until one fits.
+    // or the player would be given wrong ones and keep them (subtitle()). None fits: no lines. Until 2027-01-01 the first
+    // one as it came, which is a film with somebody else's lines. With TV captions in the file: those, all along, until one fits.
     nextEnglish(share) {
         const got = this.ext, tag = `${this.m.hash.slice(0, 8)}:${this.m.index}`;
         const f = Object.assign({ hash: this.m.hash, index: this.m.index, url: this.m.url, captions: this.english }, this.source);
@@ -939,7 +1026,11 @@ class Session {
             const best = this.tried.reduce((x, y) => (y.share > x.share ? y : x));
             this.settled = true;
             if (this.english) return;
-            if (!best.share) { this.better = best.ext.cues; return; }
+            if (!best.share) {
+                console.log(`${tag} en none of ${this.tried.length} fits this video: no lines`);
+                this.better = [];
+                return;
+            }
             opensubs.keep(f, 'en', best.ext, sure);
             console.log(`${tag} en "${best.ext.release}" is the best of ${this.tried.length}`);
             this.ext = best.ext;
@@ -962,25 +1053,32 @@ class Session {
     // lines, again every 10 more, so later edits in the release are followed as the captions come in. A player keeps
     // a line as first given (subtitle()), so a cut has to be found before it asks: with ffmpeg 80 s ahead of it, 0.4 % of
     // S4E13's lines (five cuts) went out over 0.5 s from where they end up (at every 40 captions and none ahead, 26 %; 2026-12-31).
-    // No English in the file: a download for this very file (hash match) as it is; else lined up by timing with the
-    // file's own lines in another language (from 20, every 10 more until the first fit: S4E14's came at 35, 2 min of
-    // the episode); no fit yet, or none of those: the best guess as it is. With plenty of lines to go by, no fit means it
-    // isn't this video, and a low score that its lines are timed loosely: another is looked at (nextEnglish). Until
-    // 2026-12-31 a misfit was shown as it came: S4E15's 12 s late in its first minutes, 119 s at the end.
+    // No English in the file: a download for this very file (hash match) as it is, and the best guess when the file has
+    // nothing to line it up with; else lined up by timing with the file's own lines in another language (again as they
+    // come, more), and no lines until the first fit (unplaced). With plenty of lines to go by, no fit means it isn't this
+    // video, and a low score that its lines are timed loosely: another is looked at (nextEnglish). Until 2026-12-31 a misfit
+    // was shown as it came: S4E15's 12 s late in its first minutes, 119 s at the end.
     fit() {
         const ext = this.ext, tag = `${this.m.hash.slice(0, 8)}:${this.m.index}`;
         if (!ext || !ext.cues.length) return;
         if (!this.english) {
             if (!ext.said) console.log(`${tag} subtitles from OpenSubtitles: "${ext.release}"${ext.match ? ' (made for this file)' : ''}`);
             ext.said = true;
-            this.better = this.better || ext.cues;
-            if (ext.match || this.other < 0) return;
+            if (ext.match || this.other < 0) {
+                if (!this.better || !this.better.length) this.better = ext.cues;
+                return;
+            }
+            this.better = this.better || [];
             const ref = this.stepRef();
-            if (ref.length < 20 || ref.length < this.fitted + (this.fitMap ? 40 : 10)) return;
+            if (!this.better.length && !this.settled && this.sparse(ext.cues, ref)) {
+                console.log(`${tag} en "${ext.release}" as it came: only ${ref.length} ${ref.lang} lines in the file to go by`);
+                this.better = ext.cues;
+            }
+            if (ref.length < FIRST || ref.length < this.fitted + more(this.fitted, this.fitMap)) return;
             this.fitted = ref.length;
-            const a = opensubs.alignTiming(ext.cues, ref);
+            const a = lineUp(ext.cues, ref, this.fitMap);
             console.log(`${tag} en "${ext.release}" against ${ref.length} ${ref.lang} lines by timing: ${a.anchors} on one, score ${a.score.toFixed(0)}` +
-                (a.cues ? `, speed ${a.speed.toFixed(4)}, shift ${a.from.toFixed(1)} -> ${a.to.toFixed(1)} s` : a.misfit ? ', not this video' : ', no fit yet, as it is'));
+                (a.cues ? `, speed ${a.speed.toFixed(4)}, shift ${a.from.toFixed(1)} -> ${a.to.toFixed(1)} s` : a.misfit ? ', not this video' : ', no fit yet'));
             const share = a.cues ? a.score / ref.length : 0, most = Math.max(0, ...this.tried.map(t => t.share));
             if (a.cues && (this.settled || share >= most)) { this.better = a.cues; this.fitMap = a.map; }
             if (!this.settled && !ext.best && (a.misfit || (a.cues && ref.length >= opensubs.MIN_REF && share < LOOSE))) this.nextEnglish(share);
@@ -1007,24 +1105,37 @@ class Session {
             const run = new RegExp(`^sub${k}-(\\d+)[b-f]?\\.vtt$`).exec(f);
             if (!run) continue;
             // each run's subtitle times start at its -ss; shown in step with the video (mp4.js)
-            const shift = seekTime(this.m, this.m.bounds[+run[1]]) + (this.delay || 0);
-            let text;
-            try { text = fs.readFileSync(path.join(this.dir, f), 'utf8'); } catch (e) { continue; }
-            for (const block of text.split(/\r?\n\r?\n/)) {
+            const at = seekTime(this.m, this.m.bounds[+run[1]]);
+            let file;
+            try { file = fs.readFileSync(path.join(this.dir, f), 'utf8'); } catch (e) { continue; }
+            for (const block of file.split(/\r?\n\r?\n/)) {
                 // a line the run started inside is before its 0, and ffmpeg signs each field ("00:-1.-700" is
                 // -1.7 s: media.js ffmpegArgs)
                 const m = /^((?:-?\d+:){1,2}-?\d+\.-?\d+)\s+-->\s+((?:-?\d+:){1,2}-?\d+\.-?\d+)[^\n]*\n([\s\S]+)/m.exec(block);
                 if (!m) continue;
-                const cue = { start: shift + vttSec(m[1]), end: shift + vttSec(m[2]), text: m[3].trim() };
-                if (cue.end <= cue.start) continue;
-                this.cues[k].set(cue.start.toFixed(3) + '|' + cue.text, cue);
+                const start = at + vttSec(m[1]), end = at + vttSec(m[2]), text = m[3].trim();
+                if (end <= start) continue;
+                this.addCue(k, start, end, text, this.delay);
+                if (k === this.ref && this.own) this.own.add(start, end, text);
             }
         }
+        if (k !== this.ref || !this.own) return;
+        if (this.allRead) this.own.hear(0, this.m.duration);
+        for (const { job } of this.runs) if (job) this.own.hear(this.m.bounds[job.start], this.m.bounds[Math.min(job.cur, this.m.bounds.length - 1)]);
+        this.own.save(this.delay);
+    }
+
+    // (start, end: on the file's own timeline)
+    addCue(k, start, end, text, delay) {
+        const cue = { start: start + (delay || 0), end: end + (delay || 0), text };
+        this.cues[k].set(cue.start.toFixed(3) + '|' + text, cue);
     }
 
     // forgotten: its folder stays, cut down to where the player was (shelf.js)
     close() {
         this.closed = true;
+        // (also when nobody had subtitles on: the next time may be different)
+        if (this.own) try { this.readCues(this.ref); this.own.save(this.delay, true); } catch (e) { console.error(`own lines: ${e.message}`); }
         this.stop();
         // requests waiting for its segments get an answer now, not after WAIT_MS
         for (const w of this.waiters) { clearTimeout(w.timer); w.reject(new Error('closed')); }
